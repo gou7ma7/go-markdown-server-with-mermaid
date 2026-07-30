@@ -16,6 +16,43 @@
 
   var renderingStarted = false;
 
+  function usesLegacyCompatibilityMode() {
+    return (
+      window.__mermaidRuntime &&
+      window.__mermaidRuntime.compatibilityMode === true
+    );
+  }
+
+  function legacyVerticalLayout(source) {
+    if (!usesLegacyCompatibilityMode()) {
+      return source;
+    }
+
+    // Place this on its own Mermaid comment line when a particular diagram
+    // should stay horizontal on an older reader.
+    if (/^\s*%%\s*reader-keep-horizontal\s*%%\s*$/im.test(source)) {
+      return source;
+    }
+
+    // Flowcharts have an explicit top-level direction. Deliberately do not
+    // rewrite nested subgraph directions: a horizontal row inside a vertical
+    // chart is often intentional and is usually still readable on e-ink.
+    if (/^\s*(?:flowchart|graph)\s+(?:LR|RL)\b/im.test(source)) {
+      return source.replace(
+        /^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/im,
+        "$1TB"
+      );
+    }
+
+    // Class and state diagrams use a separate direction statement. Only
+    // change the first explicit horizontal direction on these diagram types.
+    if (/^\s*(?:classDiagram(?:-v2)?|stateDiagram(?:-v2)?)\b/im.test(source)) {
+      return source.replace(/^(\s*direction\s+)(?:LR|RL)\b/im, "$1TB");
+    }
+
+    return source;
+  }
+
   async function renderMermaidBlocks() {
     if (renderingStarted) {
       return;
@@ -48,9 +85,10 @@
       var code = blocks[i];
       var pre = code.parentElement;
       var source = code.textContent;
+      var renderSource = legacyVerticalLayout(source);
 
       try {
-        var isValid = await window.mermaid.parse(source, {
+        var isValid = await window.mermaid.parse(renderSource, {
           suppressErrors: true
         });
         if (!isValid) {
@@ -59,7 +97,7 @@
 
         var result = await window.mermaid.render(
           "mermaid-diagram-" + Date.now() + "-" + i,
-          source
+          renderSource
         );
         var container = document.createElement("div");
         container.className = "mermaid";

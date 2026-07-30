@@ -58,6 +58,19 @@ features are not available, including the `A@{ shape: ... }` expanded-shape
 syntax, image/icon nodes, and edge IDs or animations. Modern devices retain
 all Mermaid 11 features.
 
+For legacy WebViews only, horizontal Mermaid layouts are adjusted for narrow
+e-ink screens:
+
+- `flowchart LR` / `flowchart RL` and `graph LR` / `graph RL` render as `TB`.
+- `classDiagram` and `stateDiagram` change an explicit `direction LR` or
+  `direction RL` to `TB`.
+- Sequence, Gantt, timeline, ER, mind-map, pie, and other diagram types are
+  left unchanged because horizontal or radial layout is part of their meaning.
+- Add `%% reader-keep-horizontal %%` on its own line in a Mermaid block to
+  keep one diagram horizontal on a legacy device.
+
+Nested `subgraph` directions are intentionally preserved.
+
 ## Quick start with Docker
 
 ```bash
@@ -124,6 +137,13 @@ PORT=3000 CONTENT_DIR=/path/to/content go run .
 - `/style.css` serves `content/style.css`
 - versioned `/assets/` URLs serve the Mermaid files and compatibility loader
   embedded in the Go binary
+
+Every Markdown page includes a vertical navigation list generated from all
+`.md` files under the content directory. `index.md` is shown as `Home`; other
+items show their clean filename and first `#` heading, for example
+`1 · ChipDocs MCP – Onboarding`, followed by a compact modification time such
+as `25m 前`, `3h 前`, or `7d 前`. Nested `docs/index.md` maps to `/docs/` and
+appears as `docs · Title`. The current page is highlighted.
 
 As in the upstream project, an unknown Markdown route falls back to
 `content/index.md` when that file exists.

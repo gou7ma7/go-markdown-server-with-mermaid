@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testServer(t *testing.T, markdown string, securityHeaders bool) *Server {
@@ -30,6 +31,114 @@ func get(t *testing.T, handler http.Handler, path string) *httptest.ResponseReco
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 	return recorder
+}
+
+func writeContentFile(t *testing.T, contentDir, name, markdown string) {
+	t.Helper()
+
+	filePath := filepath.Join(contentDir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, []byte(markdown), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNavigationUsesFileNamesAndFirstHeadings(t *testing.T) {
+	server := testServer(t, "# Start here\n", true)
+	writeContentFile(t, server.contentDir, "1.md", "# ChipDocs MCP – Onboarding\n")
+	writeContentFile(t, server.contentDir, "docs/index.md", "# Documentation\n")
+	writeContentFile(t, server.contentDir, "docs/setup guide.md", "# Setup\n")
+
+	response := get(t, server.Handler(), "/1")
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d", response.Code)
+	}
+	body := response.Body.String()
+	for _, expected := range []string{
+		`<nav aria-label="Markdown navigation">`,
+		`href="/"><span class="nav-label">Home · Start here</span><span class="nav-updated">刚刚</span></a>`,
+		`href="/1" class="active" aria-current="page"><span class="nav-label">1 · ChipDocs MCP – Onboarding</span><span class="nav-updated">刚刚</span></a>`,
+		`href="/docs/"><span class="nav-label">docs · Documentation</span><span class="nav-updated">刚刚</span></a>`,
+		`href="/docs/setup%20guide"><span class="nav-label">docs/setup guide · Setup</span><span class="nav-updated">刚刚</span></a>`,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("page does not contain %q", expected)
+		}
+	}
+	if strings.Contains(body, ".md") {
+		t.Fatal("navigation should not expose Markdown filename extensions")
+	}
+}
+
+func TestRelativeTime(t *testing.T) {
+	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.Local)
+	tests := []struct {
+		updatedAt time.Time
+		want      string
+	}{
+		{now.Add(-30 * time.Second), "刚刚"},
+		{now.Add(-25 * time.Minute), "25m 前"},
+		{now.Add(-3 * time.Hour), "3h 前"},
+		{now.Add(-7 * 24 * time.Hour), "7d 前"},
+		{now.Add(-31 * 24 * time.Hour), "2026-06-29"},
+	}
+	for _, test := range tests {
+		if got := relativeTime(test.updatedAt, now); got != test.want {
+			t.Errorf("relativeTime(%v) = %q, want %q", test.updatedAt, got, test.want)
+		}
+	}
+}
+
+func TestMarkdownRoute(t *testing.T) {
+	tests := map[string]string{
+		"index.md":            "/",
+		"1.md":                "/1",
+		"docs/index.md":       "/docs/",
+		"docs/setup guide.md": "/docs/setup%20guide",
+	}
+	for input, want := range tests {
+		if got := markdownRoute(input); got != want {
+			t.Errorf("markdownRoute(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestDocumentTitleUsesHeadingThenFileNameFallback(t *testing.T) {
+	contentDir := t.TempDir()
+	tests := []struct {
+		filePath string
+		markdown string
+		want     string
+	}{
+		{filepath.Join(contentDir, "ChipDocs MCP.md"), "# ChipDocs MCP – Onboarding\n", "ChipDocs MCP – Onboarding"},
+		{filepath.Join(contentDir, "index.md"), "# -\n", "Home"},
+		{filepath.Join(contentDir, "meeting_notes.md"), "No top-level heading\n", "meeting_notes"},
+	}
+	for _, test := range tests {
+		if got := documentTitle(test.filePath, contentDir, test.markdown); got != test.want {
+			t.Errorf("documentTitle(%q) = %q, want %q", test.filePath, got, test.want)
+		}
+	}
+}
+
+func TestMarkdownPathsAllowReadableFileNames(t *testing.T) {
+	server := testServer(t, "# Home\n", true)
+	writeContentFile(t, server.contentDir, "ChipDocs MCP.md", "# ChipDocs MCP\n")
+	writeContentFile(t, server.contentDir, "会议记录.md", "# 会议记录\n")
+
+	for _, path := range []string{"/ChipDocs%20MCP", "/%E4%BC%9A%E8%AE%AE%E8%AE%B0%E5%BD%95"} {
+		response := get(t, server.Handler(), path)
+		if response.Code != http.StatusOK {
+			t.Errorf("%s status = %d, want 200", path, response.Code)
+		}
+	}
+	for _, path := range []string{"../secret", "docs/../secret", "docs\\secret", "docs//secret"} {
+		if err := server.validatePath(path); err == nil {
+			t.Errorf("validatePath(%q) unexpectedly succeeded", path)
+		}
+	}
 }
 
 func TestMermaidAssetsAreOnlyLoadedWhenNeeded(t *testing.T) {
@@ -138,5 +247,20 @@ func TestMermaidWorksWithDefaultContentSecurityPolicy(t *testing.T) {
 	}
 	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
 		t.Fatalf("CSP unnecessarily allows inline scripts: %q", csp)
+	}
+}
+
+func TestMermaidInitSupportsLegacyVerticalLayouts(t *testing.T) {
+	for _, expected := range []string{
+		"compatibilityMode === true",
+		"reader-keep-horizontal",
+		"(?:flowchart|graph)",
+		"classDiagram",
+		"stateDiagram",
+		"renderSource",
+	} {
+		if !bytes.Contains(mermaidInit, []byte(expected)) {
+			t.Errorf("Mermaid initializer does not contain %q", expected)
+		}
 	}
 }

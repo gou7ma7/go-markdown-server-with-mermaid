@@ -12,9 +12,11 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,6 +120,13 @@ type Server struct {
 	enableSecurityHeaders bool
 	diagnosticMu          sync.Mutex
 	diagnosticReports     []storedDiagnosticReport
+}
+
+type navigationItem struct {
+	Href    string
+	Label   string
+	Updated string
+	Active  bool
 }
 
 func NewServer(contentDir, port string, enableSecurityHeaders bool) *Server {
@@ -547,6 +556,11 @@ func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
 	// Convert markdown to HTML
 	htmlContent := s.markdownToHTML(content)
 	hasMermaid := strings.Contains(htmlContent, `class="language-mermaid"`)
+	navigation, err := s.navigationItems(filePath)
+	if err != nil {
+		log.Printf("Error building Markdown navigation: %v", err)
+		navigation = nil
+	}
 
 	// Render with template
 	tmpl := `<!DOCTYPE html>
@@ -563,8 +577,8 @@ func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
 </head>
 <body>
     <div class="container">
-        <nav>
-            <a href="/">Home</a>
+        <nav aria-label="Markdown navigation">
+            {{range .Navigation}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}><span class="nav-label">{{.Label}}</span><span class="nav-updated">{{.Updated}}</span></a>{{end}}
         </nav>
         <main>
             {{.Content}}
@@ -583,10 +597,12 @@ func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
 		Title      string
 		Content    template.HTML
 		HasMermaid bool
+		Navigation []navigationItem
 	}{
-		Title:      s.extractTitle(string(content)),
+		Title:      documentTitle(filePath, s.contentDir, string(content)),
 		Content:    template.HTML(htmlContent),
 		HasMermaid: hasMermaid,
+		Navigation: navigation,
 	}
 
 	w.Header().Set("Content-Type", "text/html")
@@ -594,6 +610,122 @@ func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Template execution error", http.StatusInternalServerError)
 		return
 	}
+}
+
+func (s *Server) navigationItems(activeFilePath string) ([]navigationItem, error) {
+	activeRelativePath, err := filepath.Rel(s.contentDir, activeFilePath)
+	if err != nil {
+		return nil, err
+	}
+	activeHref := markdownRoute(activeRelativePath)
+	items := make([]navigationItem, 0)
+	now := time.Now()
+
+	err = filepath.WalkDir(s.contentDir, func(filePath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
+			return nil
+		}
+
+		relativePath, err := filepath.Rel(s.contentDir, filePath)
+		if err != nil {
+			return err
+		}
+		content, err := os.ReadFile(filePath)
+		if err != nil {
+			log.Printf("Error reading Markdown navigation title %q: %v", filePath, err)
+			content = nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		href := markdownRoute(relativePath)
+		items = append(items, navigationItem{
+			Href:    href,
+			Label:   navigationLabel(relativePath, extractHeading(string(content))),
+			Updated: relativeTime(info.ModTime(), now),
+			Active:  href == activeHref,
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Href == "/" {
+			return true
+		}
+		if items[j].Href == "/" {
+			return false
+		}
+		return items[i].Href < items[j].Href
+	})
+	return items, nil
+}
+
+func relativeTime(updatedAt, now time.Time) string {
+	elapsed := now.Sub(updatedAt)
+	if elapsed < time.Minute {
+		return "刚刚"
+	}
+	if elapsed < time.Hour {
+		return fmt.Sprintf("%dm 前", int(elapsed/time.Minute))
+	}
+	if elapsed < 24*time.Hour {
+		return fmt.Sprintf("%dh 前", int(elapsed/time.Hour))
+	}
+	if elapsed < 30*24*time.Hour {
+		return fmt.Sprintf("%dd 前", int(elapsed/(24*time.Hour)))
+	}
+	return updatedAt.Local().Format("2006-01-02")
+}
+
+func markdownRoute(relativePath string) string {
+	path := strings.TrimSuffix(filepath.ToSlash(relativePath), ".md")
+	if path == "index" {
+		return "/"
+	}
+	if strings.HasSuffix(path, "/index") {
+		path = strings.TrimSuffix(path, "/index") + "/"
+	}
+	return (&url.URL{Path: "/" + path}).EscapedPath()
+}
+
+func navigationLabel(relativePath, title string) string {
+	name := navigationFileName(relativePath)
+	if !hasMeaningfulTitle(title) {
+		return name
+	}
+	return name + " · " + title
+}
+
+func documentTitle(filePath, contentDir, content string) string {
+	if heading := extractHeading(content); hasMeaningfulTitle(heading) {
+		return heading
+	}
+	if relativePath, err := filepath.Rel(contentDir, filePath); err == nil {
+		return navigationFileName(relativePath)
+	}
+	return "Markdown Server"
+}
+
+func navigationFileName(relativePath string) string {
+	name := strings.TrimSuffix(filepath.ToSlash(relativePath), ".md")
+	if name == "index" {
+		return "Home"
+	}
+	if strings.HasSuffix(name, "/index") {
+		return strings.TrimSuffix(name, "/index")
+	}
+	return name
+}
+
+func hasMeaningfulTitle(title string) bool {
+	return strings.Trim(strings.TrimSpace(title), "-–—_ ") != ""
 }
 
 func (s *Server) markdownToHTML(md []byte) string {
@@ -612,6 +744,13 @@ func (s *Server) markdownToHTML(md []byte) string {
 }
 
 func (s *Server) extractTitle(content string) string {
+	if heading := extractHeading(content); hasMeaningfulTitle(heading) {
+		return heading
+	}
+	return "Markdown Server"
+}
+
+func extractHeading(content string) string {
 	lines := strings.Split(content, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -619,7 +758,7 @@ func (s *Server) extractTitle(content string) string {
 			return strings.TrimPrefix(line, "# ")
 		}
 	}
-	return "Markdown Server"
+	return ""
 }
 
 func (s *Server) ensureSampleContent() error {
@@ -782,21 +921,50 @@ body {
 /* Navigation */
 nav {
     background-color: var(--nav-bg);
-    padding: 1rem 2rem;
+    padding: 0.75rem 1rem;
     border-bottom: 3px solid var(--nav-accent);
     transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 
 nav a {
     color: var(--nav-text);
+    display: block;
+    padding: 0.55rem 0.75rem;
+    border-left: 3px solid transparent;
     text-decoration: none;
     font-weight: 500;
-    font-size: 1.1rem;
     transition: color 0.3s ease;
+}
+
+nav a + a {
+    margin-top: 0.35rem;
+}
+
+.nav-label {
+    display: block;
+    font-size: 1.05rem;
+}
+
+.nav-updated {
+    display: block;
+    margin-top: 0.15rem;
+    color: #d6e6f5;
+    font-size: 0.78rem;
+    font-weight: 400;
 }
 
 nav a:hover {
     color: var(--nav-accent);
+}
+
+nav a.active {
+    color: var(--nav-accent);
+    border-left-color: var(--nav-accent);
+    background-color: var(--container-bg);
+}
+
+nav a.active .nav-updated {
+    color: var(--heading-secondary);
 }
 
 /* Main content */
@@ -1001,21 +1169,18 @@ func (s *Server) isContentDirEmpty() (bool, error) {
 
 // validatePath checks for obvious path traversal attempts
 func (s *Server) validatePath(path string) error {
-	// Check for path traversal patterns
-	if strings.Contains(path, "..") ||
+	// Keep routes relative and reject traversal. File names themselves may
+	// contain spaces or non-ASCII text, so do not restrict them to ASCII.
+	if strings.ContainsRune(path, 0) ||
 		strings.Contains(path, "//") ||
 		strings.HasPrefix(path, "/") ||
 		strings.Contains(path, "\\") {
 		return fmt.Errorf("invalid path: contains dangerous characters")
 	}
 
-	// Only allow alphanumeric, dash, underscore, dot, and slash
-	for _, char := range path {
-		if !((char >= 'a' && char <= 'z') ||
-			(char >= 'A' && char <= 'Z') ||
-			(char >= '0' && char <= '9') ||
-			char == '-' || char == '_' || char == '.' || char == '/') {
-			return fmt.Errorf("invalid path: contains invalid characters")
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return fmt.Errorf("invalid path: contains traversal")
 		}
 	}
 
