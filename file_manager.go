@@ -27,8 +27,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const managerStylePath = "/assets/file-manager-v1.css"
-const managerScriptPath = "/assets/file-manager-v1.js"
+const managerStylePath = "/assets/file-manager-v2.css"
+const managerScriptPath = "/assets/file-manager-v2.js"
 const managerCookie = "md_management_session"
 const csrfCookie = "md_management_csrf"
 const maxUploadFile = 20 << 20
