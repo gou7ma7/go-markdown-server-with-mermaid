@@ -5,7 +5,7 @@ FROM golang:1.21-alpine AS builder
 WORKDIR /app
 
 # Install git (needed for go mod download)
-RUN apk add --no-cache git
+RUN apk add --no-cache git ca-certificates
 
 # Copy go mod files
 COPY go.mod go.sum ./
@@ -17,16 +17,18 @@ RUN go mod download
 COPY . .
 
 # Build the application with static linking
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags '-extldflags "-static"' -o main .
+RUN go test ./... && CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags '-extldflags "-static"' -o main .
 
 # Runtime stage - using scratch for minimal image
 FROM scratch
 
 # Copy the statically linked binary
 COPY --from=builder /app/main /main
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 # Include the license for the embedded Mermaid distribution
 COPY third_party/mermaid/LICENSE /licenses/mermaid/LICENSE
+COPY third_party/katex/LICENSE /licenses/katex/LICENSE
 
 # Copy sample content files (includes both .md and .css files)
 COPY content/ /content/

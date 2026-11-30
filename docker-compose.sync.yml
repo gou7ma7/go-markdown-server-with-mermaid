@@ -1,0 +1,27 @@
+services:
+  reader:
+    build: .
+    image: go-markdown-server-with-mermaid:sync
+    ports:
+      - "${READER_PORT:-8090}:8080"
+    env_file:
+      - ./secrets/runtime.env
+    environment:
+      PORT: "8080"
+      CONTENT_DIR: /content
+      MANAGEMENT_ACCOUNTS_FILE: /run/management-users.json
+    volumes:
+      - type: bind
+        source: ${CONTENT_HOST_DIR:?Set the existing content directory}
+        target: /content
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/management-users.json
+        target: /run/management-users.json
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true

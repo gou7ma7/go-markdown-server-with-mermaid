@@ -1,0 +1,27 @@
+/* Additional controls only: preserve the existing title/nav typography. */
+[hidden] { display: none !important; }
+.reader-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 16px; }
+.manager-button, .skip-to-content { display: inline-block; padding: 8px 12px; border: 1px solid currentColor; border-radius: 4px; color: var(--text-color, #111); background: var(--container-bg, #fff); font: inherit; font-weight: 600; line-height: 1.6; text-decoration: none; min-height: 44px; box-sizing: border-box; }
+.refresh-form { margin: 0 0 0 auto; }
+.upload-button { margin-left: 0; }
+.folder-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 0 16px 12px; }
+.file-breadcrumbs, .folder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.file-breadcrumbs a, .folder-actions a { display: inline-block; padding: 6px 0; overflow-wrap: anywhere; }
+.file-entry { display: flex; align-items: center; gap: 12px; }
+nav .file-entry > a { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+nav .file-entry + .file-entry { margin-top: 0.35rem; }
+.file-delete-form { flex: 0 0 auto; margin: 0; }
+.file-delete-button { min-width: 54px; min-height: 44px; padding: 5px 9px; color: var(--nav-text, #fff); background: transparent; border: 1px solid currentColor; border-radius: 4px; font: inherit; }
+.upload-panel { margin: 0 16px 16px; padding: 16px; border: 1px solid var(--border-color, #aaa); border-radius: 4px; }
+.upload-panel label, main form label { display: block; margin-bottom: 12px; }
+.upload-panel input[type=file], .upload-panel select, main form input:not([type=hidden]) { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 8px; color: var(--text-color, #111); background: var(--container-bg, #fff); border: 1px solid var(--border-color, #aaa); border-radius: 4px; font: inherit; min-height: 44px; }
+.upload-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.upload-actions span { font-size: 0.85rem; }
+.file-sharing { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.share-link { flex: 1 1 100%; min-width: 0; padding: 8px; font: inherit; }
+.standalone-image { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.plain-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.trash-entry { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 12px 0; }
+.trash-entry > span { min-width: 0; overflow-wrap: anywhere; }
+.trash-entry form { flex: 0 0 auto; }
+@media (max-width: 480px) { .reader-toolbar, .folder-toolbar { padding-left: 10px; padding-right: 10px; } .file-entry { gap: 6px; } .file-delete-button { font-size: 14px; } }

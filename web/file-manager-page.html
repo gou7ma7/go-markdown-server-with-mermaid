@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{.Title}}</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/assets/file-manager-v1.css">
+  <script defer src="/assets/file-manager-v1.js"></script>
+  {{if .HasMermaid}}<link rel="stylesheet" href="{{.MermaidStyle}}">
+  <script defer src="{{.MermaidProbe}}"></script>
+  <script defer src="{{.MermaidLoader}}"></script>
+  <script defer src="{{.MermaidInit}}"></script>{{end}}
+  {{if .HasMath}}<link rel="stylesheet" href="{{.KatexStyle}}">
+  <link rel="stylesheet" href="{{.KatexReaderStyle}}">
+  <script defer src="{{.KatexLibrary}}"></script>
+  <script defer src="{{.KatexAutoRender}}"></script>
+  <script defer src="{{.KatexInit}}"></script>{{end}}
+</head>
+<body>
+  <div class="container" data-can-manage="{{.CanManage}}">
+    <div class="reader-toolbar">
+      {{if .HasContent}}<a class="skip-to-content" href="#markdown-main-content">跳转到正文</a>{{end}}
+      <form class="refresh-form" method="post" action="/manage/refresh" data-refresh-form><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="return" value="{{.Return}}"><button class="manager-button" type="submit">刷新</button></form>
+      <a class="manager-button upload-button" href="/manage/upload?directory={{.Directory}}" data-upload-toggle>上传文件</a>
+    </div>
+    <section class="upload-panel" id="file-upload-panel" {{if not .Notice}}hidden{{end}} aria-label="上传文件">
+      <form method="post" action="/manage/upload" enctype="multipart/form-data" data-upload-form>
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="directory" value="{{.Directory}}">
+        <input type="hidden" name="return" value="{{.Return}}">
+        <label>选择文件（可多选）<input type="file" name="files" multiple required accept=".md,.txt,.csv,.log,.json,.yaml,.yml,.jpg,.jpeg,.png,.gif,.webp,.bmp"></label>
+        <label>同名文件<select name="conflict"><option value="keep">保留两份</option><option value="replace">替换已有文件（原文件移入回收站）</option></select></label>
+        <div class="upload-actions"><span>文本 ≤ 5 MB，图片 ≤ 20 MB</span><button class="manager-button" type="submit">开始上传</button></div>
+      </form>
+    </section>
+    <div class="folder-toolbar">
+      <div class="file-breadcrumbs" aria-label="当前位置">{{range $i, $item := .Breadcrumbs}}{{if $i}}<span>/</span>{{end}}<a href="{{.Href}}">{{.Label}}</a>{{end}}</div>
+      <div class="folder-actions"><a href="/manage/folder?directory={{.Directory}}">新建文件夹</a><a href="/manage/trash">回收站</a><a href="/manage/sync">同步设置</a></div>
+    </div>
+    {{if .Navigation}}<nav aria-label="Markdown navigation">
+      {{$csrf := .CSRF}}{{$return := .Return}}
+      {{range .Navigation}}<div class="file-entry">
+        <a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}><span class="nav-label">{{if .IsDirectory}}▸ {{end}}{{.Label}}</span><span class="nav-updated">{{.Updated}}</span></a>
+        <form class="file-delete-form" method="post" action="/manage/delete" data-confirm-delete data-filename="{{.Label}}" data-folder="{{.IsDirectory}}">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="path" value="{{.Path}}"><input type="hidden" name="return" value="{{$return}}">
+          <button class="file-delete-button" type="submit">删除</button>
+        </form>
+      </div>{{end}}
+    </nav>{{end}}
+    <main id="markdown-main-content" tabindex="-1"{{if not .HasContent}} hidden{{end}}>{{.Content}}</main>
+  </div>
+</body>
+</html>

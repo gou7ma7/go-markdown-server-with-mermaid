@@ -9,16 +9,31 @@ It keeps the original `gomarkdown` parser and adds self-hosted Mermaid rendering
 
 ## Features
 
+- File management on reading pages: upload, create folders, move items to trash and restore them
+- Immediate-child navigation, with files first and folders last
+- Files sorted by modification time; no additional format badges
+- Standalone image reading/share pages and raw-image URLs for Markdown embedding
+- Plain-text previews for `.txt`, `.csv`, `.log`, `.json`, `.yaml` and `.yml`
+- Management login with server-side bcrypt hashes, HttpOnly sessions and CSRF checks
+- Existing Markdown replacement/append APIs remain compatible, with revision tracking and optional idempotency keys
+- Refresh beside upload, manual sync preview/alignment and optional nightly NAS/AWS sync
+- Hidden JSON state with atomic updates, conflict preservation and exact-batch trash cleanup; no database or file watcher
 - Markdown-to-HTML conversion with `github.com/gomarkdown/markdown`
 - Mermaid flowcharts and other Mermaid diagram types
 - Mermaid 11.16.0 bundled with the binary; no CDN or internet connection required
 - Automatic Mermaid 10.9.6 fallback for legacy WebViews such as Chromium 83
 - Mermaid assets loaded only on pages that contain a `mermaid` code block
+- Self-hosted KaTeX 0.16.47 rendering for inline and display formulas
+- KaTeX assets loaded only on pages that contain recognized math delimiters
 - Source-code fallback when JavaScript is disabled or a diagram is invalid
 - Clean file-based routes such as `/about` for `content/about.md`
 - Responsive light and dark styling
 - Minimal `scratch` runtime container
 - Optional HTTP security headers, enabled by default
+
+See [SYNC.md](SYNC.md) for NAS/AWS deployment and [SYNC_API.md](SYNC_API.md) for the
+machine-authenticated interface contract. Both sides use the same image with
+different roles and persistent content volumes. No online text editor is added.
 
 ## Mermaid usage
 
@@ -71,6 +86,33 @@ e-ink screens:
 
 Nested `subgraph` directions are intentionally preserved.
 
+## Math usage
+
+Inline formulas can use dollar or LaTeX delimiters:
+
+```markdown
+$y = \sum_{e=1}^{E} p_e f_e(x)$
+
+\(y = \sum_{e=1}^{E} p_e f_e(x)\)
+```
+
+Display formulas can use either form:
+
+```markdown
+$$
+y = \sum_{e=1}^{E} p_e f_e(x)
+$$
+
+\[
+y = \sum_{e=1}^{E} p_e f_e(x)
+\]
+```
+
+KaTeX, its auto-render helper, CSS, and fonts are embedded in the server
+binary and loaded only when a page contains math. Rendering uses untrusted
+mode and leaves the original formula readable if the browser cannot load the
+renderer. Code spans and fenced code blocks are ignored.
+
 ## Quick start with Docker
 
 ```bash
@@ -93,7 +135,7 @@ docker compose down
 ```bash
 docker build -t go-markdown-server-with-mermaid:local .
 docker run --rm -p 8080:8080 \
-  -v ./content:/content:ro \
+  -v ./content:/content \
   go-markdown-server-with-mermaid:local
 ```
 
@@ -117,17 +159,73 @@ go run .
 
 ## Configuration
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `8080` | HTTP listen port |
-| `CONTENT_DIR` | `./content` | Directory containing Markdown and `style.css` |
-| `HTTP_SECURITY_HEADERS` | `enable` | Set to `disable` to turn off the default headers |
+- `PORT` (default `8080`): HTTP listen port.
+- `CONTENT_DIR` (default `./content`): persistent read/write document directory.
+- `HTTP_SECURITY_HEADERS` (default enabled): `disable` turns headers off.
+- `API_WRITE_TOKEN`: incoming machine token for publishing and sync endpoints.
+- `MANAGEMENT_ACCOUNTS_FILE`: JSON account map containing bcrypt hashes.
+- `READER_TIMEZONE` (default `Asia/Shanghai`): dates/display, independent of host.
+- `SYNC_ROLE` (`nas` / `aws`, default `nas`): same code, different replica role.
+- `SYNC_STORAGE_ID`: pinned volume identity after one-shot initialization.
+- For outgoing machine authentication and GUI nightly configuration, see
+  [SYNC.md](SYNC.md). Private runtime files and state are excluded from Git/builds.
 
 Example:
 
 ```bash
 PORT=3000 CONTENT_DIR=/path/to/content go run .
 ```
+
+## Writing Markdown through the API
+
+Set a long, random `API_WRITE_TOKEN` to enable the two write endpoints. With
+no token configured, the write API returns `503` and cannot change files.
+For the public service, send the token as `X-API-Write-Token`; the
+`Authorization` header is already used by the outer HTTP Basic Auth layer.
+The service also accepts `Authorization: Bearer ...` for direct/internal use.
+Do not put the token in a URL or commit it to this repository.
+
+The `{filename}` part is one `.md` filename in the root of `CONTENT_DIR`, for
+example `skill-compass.md`. Paths such as `notes/today.md` and `../secret.md`
+are intentionally rejected in this first version.
+
+### Replace a complete document
+
+`PUT /api/v1/documents/{filename}` replaces the file with the UTF-8 Markdown
+in the request body. It writes a temporary file first and replaces the target
+only after the complete write succeeds.
+
+```bash
+curl --fail-with-body -X PUT 'https://ink-md.asia/api/v1/documents/skill-compass.md' \
+  -H 'X-API-Write-Token: YOUR_LONG_RANDOM_TOKEN' \
+  -H 'Content-Type: text/markdown; charset=utf-8' \
+  --data-binary @skill-compass.md
+```
+
+### Append a dated section
+
+`POST /api/v1/documents/{filename}/append` preserves the existing file and
+adds a new section in this form:
+
+```markdown
+## 2026-08-15 · Your title
+
+Your content
+```
+
+```bash
+curl --fail-with-body -X POST 'https://ink-md.asia/api/v1/documents/skill-compass.md/append' \
+  -H 'X-API-Write-Token: YOUR_LONG_RANDOM_TOKEN' \
+  -H 'Content-Type: application/json' \
+  --data '{"title":"Today’s notes","content":"The new Markdown text."}'
+```
+
+Writes return ETag. Optional `If-None-Match: *`, `If-Match` and `X-Operation-ID`
+protect creation, version checks and retries. See [SYNC_API.md](SYNC_API.md).
+
+Each request is limited to 2 MiB. `POST /append` accepts only `title` and
+`content`, and the server serializes writes so two simultaneous requests do
+not interleave their content.
 
 ## Routes
 
@@ -137,13 +235,18 @@ PORT=3000 CONTENT_DIR=/path/to/content go run .
 - `/style.css` serves `content/style.css`
 - versioned `/assets/` URLs serve the Mermaid files and compatibility loader
   embedded in the Go binary
+- `PUT /api/v1/documents/{filename}` replaces one Markdown document when
+  `API_WRITE_TOKEN` is configured
+- `POST /api/v1/documents/{filename}/append` appends a dated Markdown section
+  when `API_WRITE_TOKEN` is configured
 
-Every Markdown page includes a vertical navigation list generated from all
-`.md` files under the content directory. `index.md` is shown as `Home`; other
-items show their clean filename and first `#` heading, for example
-`1 · ChipDocs MCP – Onboarding`, followed by a compact modification time such
-as `25m 前`, `3h 前`, or `7d 前`. Nested `docs/index.md` maps to `/docs/` and
-appears as `docs · Title`. The current page is highlighted.
+Each reading page lists the current directory's files, newest modification first,
+followed by folders. A folder's children appear after opening it. `index.md` is
+shown as `Home`; Markdown items show their filename and first `#` heading with
+compact modification time. The original title styling is retained. The top bar
+has jump-to-content, refresh and upload, and each item has delete-to-trash.
+Standalone images have shareable reading pages; `/raw/{path}` serves image bytes.
+Management pages provide upload, folder creation, trash/restore and sync settings.
 
 As in the upstream project, an unknown Markdown route falls back to
 `content/index.md` when that file exists.
@@ -151,10 +254,11 @@ As in the upstream project, an unknown Markdown route falls back to
 ## Browser diagnostics
 
 `/__diag/` is a self-contained browser capability probe for troubleshooting
-devices that show Mermaid source instead of SVG. It tests progressively newer
-JavaScript syntax, same-origin asset access, basic SVG, Mermaid 11 rendering,
-and the production initializer. Results are posted back to the server and kept
-in an in-memory queue of at most 50 reports; restarting the process clears it.
+devices that show Mermaid or formula source instead of rendered output. It
+tests progressively newer JavaScript syntax, same-origin asset access, basic
+SVG, Mermaid rendering, the production Mermaid fallback, and KaTeX inline and
+display formulas. Results are posted back to the server and kept in an
+in-memory queue of at most 50 reports; restarting the process clears it.
 
 Use an explicit role in the URL when comparing devices:
 
@@ -171,6 +275,7 @@ relevant to Mermaid compatibility.
 ## Security notes
 
 - Mermaid uses `securityLevel: "strict"`.
+- KaTeX uses `trust: false` and does not enable URL or HTML-producing commands.
 - Mermaid JavaScript and CSS are served from the same origin, which works with
   the default `script-src 'self'` Content Security Policy.
 - No inline JavaScript or third-party CDN is used.
@@ -198,7 +303,10 @@ go-markdown-server-with-mermaid/
 │   ├── mermaid-modern-syntax-probe.js
 │   ├── mermaid-loader.js
 │   ├── mermaid-init.js
-│   └── mermaid.css
+│   ├── mermaid.css
+│   ├── katex-init.js
+│   ├── katex-reader.css
+│   └── katex-0.16.47/
 ├── testdata/browser/    # Valid and invalid diagrams for browser testing
 └── third_party/mermaid/LICENSE
 ```
@@ -221,5 +329,5 @@ and Chromium 83.
 ## Licenses
 
 The server is distributed under the MIT License in [`LICENSE`](LICENSE).
-The embedded Mermaid distribution is also MIT-licensed; its license is kept in
-[`third_party/mermaid/LICENSE`](third_party/mermaid/LICENSE).
+The embedded Mermaid and KaTeX distributions are also MIT-licensed; their
+licenses are kept under [`third_party/`](third_party/).

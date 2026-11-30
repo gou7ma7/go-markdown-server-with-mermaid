@@ -3,24 +3,25 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
+	"crypto/subtle"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"log"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gomarkdown/markdown"
 	"github.com/gomarkdown/markdown/html"
@@ -34,9 +35,18 @@ const (
 	mermaidLoaderPath            = "/assets/mermaid-loader-v1.js"
 	mermaidInitPath              = "/assets/mermaid-init-v2.js"
 	mermaidStylePath             = "/assets/mermaid-v1.css"
-	diagnosticVersion            = "1"
+	katexVersion                 = "0.16.47"
+	katexAssetPrefix             = "/assets/katex-" + katexVersion + "/"
+	katexLibraryPath             = katexAssetPrefix + "katex.min.js"
+	katexAutoRenderPath          = katexAssetPrefix + "contrib/auto-render.min.js"
+	katexStylePath               = katexAssetPrefix + "katex.min.css"
+	katexInitPath                = "/assets/katex-init-v1.js"
+	katexReaderStylePath         = "/assets/katex-reader-v1.css"
+	diagnosticVersion            = "3"
+	diagnosticBootstrapPath      = "/__diag/assets/bootstrap-v3.js"
 	diagnosticMaxBody            = 64 << 10
 	diagnosticMaxItems           = 50
+	writeAPIMaxBody              = 2 << 20
 )
 
 //go:embed web/mermaid-11.16.0.min.js
@@ -56,6 +66,15 @@ var mermaidInit []byte
 
 //go:embed web/mermaid.css
 var mermaidStyle []byte
+
+//go:embed web/katex-0.16.47
+var katexAssets embed.FS
+
+//go:embed web/katex-init.js
+var katexInit []byte
+
+//go:embed web/katex-reader.css
+var katexReaderStyle []byte
 
 //go:embed web/diagnostic.html
 var diagnosticHTML []byte
@@ -106,6 +125,7 @@ type diagnosticReport struct {
 	Network       map[string]interface{} `json:"network,omitempty"`
 	SVG           map[string]interface{} `json:"svg,omitempty"`
 	Mermaid       map[string]interface{} `json:"mermaid,omitempty"`
+	Katex         map[string]interface{} `json:"katex,omitempty"`
 	Errors        []diagnosticError      `json:"errors,omitempty"`
 }
 
@@ -118,22 +138,39 @@ type Server struct {
 	contentDir            string
 	port                  string
 	enableSecurityHeaders bool
+	apiWriteToken         string
+	apiWriteMu            sync.Mutex
 	diagnosticMu          sync.Mutex
 	diagnosticReports     []storedDiagnosticReport
+	managementUsers       map[string]string
+	managementSessions    map[string]managementSession
+	managementMu          sync.Mutex
+	fileSync              *syncLedger
+	fileSyncRunMu         sync.Mutex
 }
 
 type navigationItem struct {
-	Href    string
-	Label   string
-	Updated string
-	Active  bool
+	Href        string
+	Label       string
+	Updated     string
+	UpdatedAt   time.Time
+	Active      bool
+	IsDirectory bool
+	Path        string
 }
 
 func NewServer(contentDir, port string, enableSecurityHeaders bool) *Server {
+	return NewServerWithWriteToken(contentDir, port, enableSecurityHeaders, "")
+}
+
+// NewServerWithWriteToken creates a server with an optional token-protected
+// write API. An empty token leaves the write API unavailable.
+func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool, apiWriteToken string) *Server {
 	return &Server{
 		contentDir:            contentDir,
 		port:                  port,
 		enableSecurityHeaders: enableSecurityHeaders,
+		apiWriteToken:         apiWriteToken,
 	}
 }
 
@@ -149,7 +186,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/__diag/meta.json", s.diagnosticHeadersMiddleware(s.handleDiagnosticMeta))
 	mux.HandleFunc("/__diag/ping", s.diagnosticHeadersMiddleware(s.handleDiagnosticPing))
 	mux.HandleFunc("/__diag/reports", s.diagnosticHeadersMiddleware(s.handleDiagnosticReports))
-	mux.HandleFunc("/__diag/assets/bootstrap-v1.js", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticBootstrap)))
+	mux.HandleFunc(diagnosticBootstrapPath, s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticBootstrap)))
 	mux.HandleFunc("/__diag/assets/style-v1.css", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", diagnosticStyle)))
 	mux.HandleFunc("/__diag/assets/probe-es2015-v1.js", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticProbeES2015)))
 	mux.HandleFunc("/__diag/assets/probe-es2017-v1.js", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticProbeES2017)))
@@ -163,7 +200,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(mermaidLoaderPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidLoader)))
 	mux.HandleFunc(mermaidInitPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidInit)))
 	mux.HandleFunc(mermaidStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", mermaidStyle)))
+	mux.HandleFunc(katexAssetPrefix, s.securityHeadersMiddleware(s.katexAssetHandler))
+	mux.HandleFunc(katexInitPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", katexInit)))
+	mux.HandleFunc(katexReaderStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", katexReaderStyle)))
 	mux.HandleFunc("/assets/", s.securityHeadersMiddleware(http.NotFound))
+	mux.HandleFunc("/api/v1/documents/", s.securityHeadersMiddleware(s.handleDocumentAPI))
+	mux.HandleFunc("/api/v1/sync/", s.securityHeadersMiddleware(s.handleSyncAPI))
+	mux.HandleFunc("/raw/", s.securityHeadersMiddleware(s.handleRawFile))
+	mux.HandleFunc("/manage/", s.securityHeadersMiddleware(s.handleManagement))
+	mux.HandleFunc(managerStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", managerStyle)))
+	mux.HandleFunc(managerScriptPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", managerScript)))
 	mux.HandleFunc("/", s.securityHeadersMiddleware(s.handleMarkdown))
 	return mux
 }
@@ -214,6 +260,8 @@ func (s *Server) handleDiagnosticMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256(mermaidLibrary)
+	katexLibrary, _ := katexAssets.ReadFile("web/katex-" + katexVersion + "/katex.min.js")
+	katexSum := sha256.Sum256(katexLibrary)
 	if r.Method == http.MethodHead {
 		writeDiagnosticJSONHead(w, http.StatusOK)
 		return
@@ -230,6 +278,14 @@ func (s *Server) handleDiagnosticMeta(w http.ResponseWriter, r *http.Request) {
 		"modernSyntaxProbePath": mermaidModernSyntaxProbePath,
 		"loaderPath":            mermaidLoaderPath,
 		"initPath":              mermaidInitPath,
+		"katexVersion":          katexVersion,
+		"katexPath":             katexLibraryPath,
+		"katexBytes":            len(katexLibrary),
+		"katexSHA256":           fmt.Sprintf("%x", katexSum),
+		"katexAutoRenderPath":   katexAutoRenderPath,
+		"katexStylePath":        katexStylePath,
+		"katexInitPath":         katexInitPath,
+		"katexReaderStylePath":  katexReaderStylePath,
 		"securityHeaders":       s.enableSecurityHeaders,
 	})
 }
@@ -377,7 +433,7 @@ func validateDiagnosticReport(report *diagnosticReport) error {
 	if len(report.UserAgent) > 2048 || len(report.Platform) > 256 || len(report.Vendor) > 256 || len(report.ClientTime) > 64 {
 		return fmt.Errorf("diagnostic string is too long")
 	}
-	for _, values := range []map[string]interface{}{report.Environment, report.Capabilities, report.Network, report.SVG, report.Mermaid} {
+	for _, values := range []map[string]interface{}{report.Environment, report.Capabilities, report.Network, report.SVG, report.Mermaid, report.Katex} {
 		if len(values) > 100 {
 			return fmt.Errorf("too many diagnostic fields")
 		}
@@ -435,6 +491,39 @@ func (s *Server) embeddedAssetHandler(contentType string, content []byte) http.H
 	}
 }
 
+func (s *Server) katexAssetHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	relativePath := strings.TrimPrefix(r.URL.Path, katexAssetPrefix)
+	if relativePath == r.URL.Path || relativePath == "" || path.Clean(relativePath) != relativePath || strings.Contains(relativePath, `\`) {
+		http.NotFound(w, r)
+		return
+	}
+	content, err := katexAssets.ReadFile("web/katex-" + katexVersion + "/" + relativePath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	contentType := mime.TypeByExtension(path.Ext(relativePath))
+	switch path.Ext(relativePath) {
+	case ".woff2":
+		contentType = "font/woff2"
+	case ".woff":
+		contentType = "font/woff"
+	case ".ttf":
+		contentType = "font/ttf"
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(content))
+}
+
 // securityHeadersMiddleware adds security headers to all responses if enabled
 func (s *Server) securityHeadersMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -476,195 +565,244 @@ func (s *Server) diagnosticHeadersMiddleware(next http.HandlerFunc) http.Handler
 	})
 }
 
-func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
-	// Clean the URL path
-	urlPath := strings.TrimPrefix(r.URL.Path, "/")
-	if urlPath == "" {
-		urlPath = "index.md"
-	}
+type appendDocumentRequest struct {
+	Title   string `json:"title"`
+	Content string `json:"content"`
+}
 
-	// Security: Validate and sanitize the path to prevent directory traversal
-	if err := s.validatePath(urlPath); err != nil {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
-		return
-	}
-
-	// Handle CSS file requests
-	if urlPath == "style.css" {
-		cssPath := filepath.Join(s.contentDir, "style.css")
-		// Security: Ensure the resolved path is still within content directory
-		if !s.isPathSafe(cssPath) {
-			http.Error(w, "Invalid path", http.StatusBadRequest)
-			return
-		}
-		if _, err := os.Stat(cssPath); err == nil {
-			w.Header().Set("Content-Type", "text/css")
-			http.ServeFile(w, r, cssPath)
-			return
-		}
+// handleDocumentAPI provides a deliberately small write API for Markdown
+// files in the content directory. It accepts only a single .md file name,
+// never a path, so a caller cannot write outside that directory.
+func (s *Server) handleDocumentAPI(w http.ResponseWriter, r *http.Request) {
+	const prefix = "/api/v1/documents/"
+	endpoint := strings.TrimPrefix(r.URL.Path, prefix)
+	if endpoint == r.URL.Path || endpoint == "" {
 		http.NotFound(w, r)
 		return
 	}
 
-	// Add .md extension if not present and not a directory
-	if !strings.HasSuffix(urlPath, ".md") && !strings.HasSuffix(urlPath, "/") {
-		urlPath += ".md"
+	appendMode := strings.HasSuffix(endpoint, "/append")
+	fileName := endpoint
+	if appendMode {
+		fileName = strings.TrimSuffix(endpoint, "/append")
 	}
-
-	filePath := filepath.Join(s.contentDir, urlPath)
-
-	// Security: Ensure the resolved path is still within content directory
-	if !s.isPathSafe(filePath) {
-		http.Error(w, "Invalid path", http.StatusBadRequest)
+	if err := validateDocumentFileName(fileName); err != nil {
+		http.Error(w, "Invalid document filename", http.StatusBadRequest)
 		return
 	}
 
-	// Check if file exists
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		// Try with index.md if it's a directory
-		if strings.HasSuffix(urlPath, "/") {
-			indexPath := filepath.Join(s.contentDir, urlPath, "index.md")
-			if !s.isPathSafe(indexPath) {
-				http.Error(w, "Invalid path", http.StatusBadRequest)
-				return
-			}
-			filePath = indexPath
-		} else {
-			// If the requested file doesn't exist, try to serve index.md instead
-			indexPath := filepath.Join(s.contentDir, "index.md")
-			if !s.isPathSafe(indexPath) {
-				http.Error(w, "Invalid path", http.StatusBadRequest)
-				return
-			}
-			if _, indexErr := os.Stat(indexPath); indexErr == nil {
-				filePath = indexPath
-			} else {
-				http.NotFound(w, r)
-				return
-			}
-		}
+	if s.apiWriteToken == "" {
+		http.Error(w, "Write API is not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.authorizeWriteAPI(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="Markdown write API"`)
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if len(r.Header.Get("X-Operation-ID")) > 128 {
+		http.Error(w, "Operation ID is too long", 400)
+		return
 	}
 
-	// Read markdown file
-	content, err := os.ReadFile(filePath)
+	switch {
+	case appendMode && r.Method == http.MethodPost:
+		s.appendDocument(w, r, fileName)
+	case !appendMode && r.Method == http.MethodPut:
+		s.replaceDocument(w, r, fileName)
+	default:
+		if appendMode {
+			w.Header().Set("Allow", http.MethodPost)
+		} else {
+			w.Header().Set("Allow", http.MethodPut)
+		}
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func validateDocumentFileName(fileName string) error {
+	if fileName == "" || filepath.Base(fileName) != fileName ||
+		strings.ContainsAny(fileName, `\\/`) || !strings.HasSuffix(strings.ToLower(fileName), ".md") ||
+		fileName == ".md" || strings.ContainsRune(fileName, 0) {
+		return errors.New("must be one .md filename without a path")
+	}
+	return nil
+}
+
+func (s *Server) authorizeWriteAPI(r *http.Request) bool {
+	// The public Caddy layer uses Authorization for HTTP Basic Auth. The write
+	// token therefore uses its own header when the request passes through that
+	// layer. Bearer remains accepted for direct/internal use.
+	providedToken := r.Header.Get("X-API-Write-Token")
+	if providedToken == "" {
+		const bearerPrefix = "Bearer "
+		authorization := r.Header.Get("Authorization")
+		if strings.HasPrefix(authorization, bearerPrefix) {
+			providedToken = strings.TrimPrefix(authorization, bearerPrefix)
+		}
+	}
+	return subtle.ConstantTimeCompare([]byte(providedToken), []byte(s.apiWriteToken)) == 1
+}
+
+func (s *Server) replaceDocument(w http.ResponseWriter, r *http.Request, fileName string) {
+	body, err := readWriteAPIBody(r)
 	if err != nil {
-		log.Printf("Error reading Markdown file %q: %v", filePath, err)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	s.apiWriteMu.Lock()
+	defer s.apiWriteMu.Unlock()
+	if err := s.refreshSyncLocked(); err != nil {
+		http.Error(w, "Document state is unavailable", 503)
+		return
+	}
+	if s.replayDocumentOperation(w, r, fileName, body) {
+		return
+	}
+	if !s.checkDocumentCondition(w, r, fileName) {
+		return
+	}
+	if err := s.writeTrackedDocumentLocked(r, fileName, body, body); err != nil {
+		log.Printf("Error replacing Markdown file %q: %v", fileName, err)
+		http.Error(w, "Error writing file", http.StatusInternalServerError)
+		return
+	}
+	if err := s.refreshSyncLocked(); err != nil {
+		http.Error(w, "Document saved; refresh state before retrying", 503)
+		return
+	}
+	s.setDocumentETag(w, fileName)
+	writeDocumentAPIJSON(w, http.StatusOK, map[string]string{
+		"file":    fileName,
+		"message": "Document replaced",
+	})
+}
+
+func (s *Server) appendDocument(w http.ResponseWriter, r *http.Request, fileName string) {
+	body, err := readWriteAPIBody(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	var request appendDocumentRequest
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "Invalid JSON request body", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		http.Error(w, "Invalid JSON request body", http.StatusBadRequest)
+		return
+	}
+	request.Title = strings.TrimSpace(request.Title)
+	request.Content = strings.TrimSpace(request.Content)
+	if request.Title == "" || request.Content == "" || !utf8.ValidString(request.Title) || !utf8.ValidString(request.Content) {
+		http.Error(w, "title and content must be non-empty UTF-8 strings", http.StatusBadRequest)
+		return
+	}
+
+	s.apiWriteMu.Lock()
+	defer s.apiWriteMu.Unlock()
+	if err := s.refreshSyncLocked(); err != nil {
+		http.Error(w, "Document state is unavailable", 503)
+		return
+	}
+	if s.replayDocumentOperation(w, r, fileName, body) {
+		return
+	}
+	if !s.checkDocumentCondition(w, r, fileName) {
+		return
+	}
+	filePath := filepath.Join(s.contentDir, fileName)
+	existing, err := os.ReadFile(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.Error(w, "Document not found", http.StatusNotFound)
+			return
+		}
+		log.Printf("Error reading Markdown file for append %q: %v", fileName, err)
 		http.Error(w, "Error reading file", http.StatusInternalServerError)
 		return
 	}
 
-	// Convert markdown to HTML
-	htmlContent := s.markdownToHTML(content)
-	hasMermaid := strings.Contains(htmlContent, `class="language-mermaid"`)
-	navigation, err := s.navigationItems(filePath)
-	if err != nil {
-		log.Printf("Error building Markdown navigation: %v", err)
-		navigation = nil
-	}
-
-	// Render with template
-	tmpl := `<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{.Title}}</title>
-    <link rel="stylesheet" href="/style.css">
-    {{if .HasMermaid}}<link rel="stylesheet" href="` + mermaidStylePath + `">
-    <script defer src="` + mermaidModernSyntaxProbePath + `"></script>
-    <script defer src="` + mermaidLoaderPath + `"></script>
-    <script defer src="` + mermaidInitPath + `"></script>{{end}}
-</head>
-<body>
-    <div class="container">
-        <nav aria-label="Markdown navigation">
-            {{range .Navigation}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}><span class="nav-label">{{.Label}}</span><span class="nav-updated">{{.Updated}}</span></a>{{end}}
-        </nav>
-        <main>
-            {{.Content}}
-        </main>
-    </div>
-</body>
-</html>`
-
-	t, err := template.New("page").Parse(tmpl)
-	if err != nil {
-		http.Error(w, "Template error", http.StatusInternalServerError)
+	section := fmt.Sprintf("## %s · %s\n\n%s\n", time.Now().In(readerLocation()).Format("2006-01-02"), request.Title, request.Content)
+	updated := append([]byte(strings.TrimRight(string(existing), "\n")), []byte("\n\n"+section)...)
+	if err := s.writeTrackedDocumentLocked(r, fileName, body, updated); err != nil {
+		log.Printf("Error appending Markdown file %q: %v", fileName, err)
+		http.Error(w, "Error writing file", http.StatusInternalServerError)
 		return
 	}
-
-	data := struct {
-		Title      string
-		Content    template.HTML
-		HasMermaid bool
-		Navigation []navigationItem
-	}{
-		Title:      documentTitle(filePath, s.contentDir, string(content)),
-		Content:    template.HTML(htmlContent),
-		HasMermaid: hasMermaid,
-		Navigation: navigation,
-	}
-
-	w.Header().Set("Content-Type", "text/html")
-	if err := t.Execute(w, data); err != nil {
-		http.Error(w, "Template execution error", http.StatusInternalServerError)
+	if err := s.refreshSyncLocked(); err != nil {
+		http.Error(w, "Document saved; refresh state before retrying", 503)
 		return
 	}
+	s.setDocumentETag(w, fileName)
+	writeDocumentAPIJSON(w, http.StatusOK, map[string]string{
+		"file":    fileName,
+		"message": "Section appended",
+	})
+}
+
+func readWriteAPIBody(r *http.Request) ([]byte, error) {
+	defer r.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(r.Body, writeAPIMaxBody+1))
+	if err != nil {
+		return nil, errors.New("Error reading request body")
+	}
+	if len(body) > writeAPIMaxBody {
+		return nil, fmt.Errorf("Request body exceeds %d bytes", writeAPIMaxBody)
+	}
+	if !utf8.Valid(body) {
+		return nil, errors.New("Request body must be UTF-8")
+	}
+	return body, nil
+}
+
+func (s *Server) writeDocumentAtomically(fileName string, content []byte) error {
+	filePath := filepath.Join(s.contentDir, fileName)
+	if !s.isPathSafe(filePath) {
+		return errors.New("invalid document path")
+	}
+	temporaryFile, err := os.CreateTemp(s.contentDir, ".markdown-write-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporaryFile.Name()
+	defer os.Remove(temporaryPath)
+
+	if err := temporaryFile.Chmod(0o644); err != nil {
+		temporaryFile.Close()
+		return err
+	}
+	if _, err := temporaryFile.Write(content); err != nil {
+		temporaryFile.Close()
+		return err
+	}
+	if err := temporaryFile.Sync(); err != nil {
+		temporaryFile.Close()
+		return err
+	}
+	if err := temporaryFile.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporaryPath, filePath)
+}
+
+func writeDocumentAPIJSON(w http.ResponseWriter, status int, response interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
+	s.handleFilePage(w, r)
 }
 
 func (s *Server) navigationItems(activeFilePath string) ([]navigationItem, error) {
-	activeRelativePath, err := filepath.Rel(s.contentDir, activeFilePath)
-	if err != nil {
-		return nil, err
-	}
-	activeHref := markdownRoute(activeRelativePath)
-	items := make([]navigationItem, 0)
-	now := time.Now()
-
-	err = filepath.WalkDir(s.contentDir, func(filePath string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(entry.Name()), ".md") {
-			return nil
-		}
-
-		relativePath, err := filepath.Rel(s.contentDir, filePath)
-		if err != nil {
-			return err
-		}
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			log.Printf("Error reading Markdown navigation title %q: %v", filePath, err)
-			content = nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		href := markdownRoute(relativePath)
-		items = append(items, navigationItem{
-			Href:    href,
-			Label:   navigationLabel(relativePath, extractHeading(string(content))),
-			Updated: relativeTime(info.ModTime(), now),
-			Active:  href == activeHref,
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Href == "/" {
-			return true
-		}
-		if items[j].Href == "/" {
-			return false
-		}
-		return items[i].Href < items[j].Href
-	})
-	return items, nil
+	return s.directoryItems(filepath.Dir(activeFilePath), activeFilePath)
 }
 
 func relativeTime(updatedAt, now time.Time) string {
@@ -681,7 +819,7 @@ func relativeTime(updatedAt, now time.Time) string {
 	if elapsed < 30*24*time.Hour {
 		return fmt.Sprintf("%dd 前", int(elapsed/(24*time.Hour)))
 	}
-	return updatedAt.Local().Format("2006-01-02")
+	return updatedAt.In(readerLocation()).Format("2006-01-02")
 }
 
 func markdownRoute(relativePath string) string {
@@ -729,6 +867,8 @@ func hasMeaningfulTitle(title string) bool {
 }
 
 func (s *Server) markdownToHTML(md []byte) string {
+	md = preserveBackslashMathDelimiters(md)
+
 	// Create markdown parser with extensions
 	extensions := parser.CommonExtensions | parser.AutoHeadingIDs
 	p := parser.NewWithExtensions(extensions)
@@ -741,6 +881,178 @@ func (s *Server) markdownToHTML(md []byte) string {
 	// Parse and render
 	doc := p.Parse(md)
 	return string(markdown.Render(doc, renderer))
+}
+
+func containsMathMarkup(htmlContent string) bool {
+	return strings.Contains(htmlContent, `class="math `) ||
+		strings.Contains(htmlContent, `\(`) ||
+		strings.Contains(htmlContent, `\[`)
+}
+
+// preserveBackslashMathDelimiters makes the conventional \(...\) and
+// \[...\] forms survive Markdown's backslash escaping. Existing doubled
+// backslashes are left alone, and code spans/blocks are never rewritten.
+func preserveBackslashMathDelimiters(md []byte) []byte {
+	lines := bytes.SplitAfter(md, []byte("\n"))
+	var output bytes.Buffer
+	var fenceCharacter byte
+	var fenceLength int
+
+	output.Grow(len(md) + 16)
+	for _, line := range lines {
+		character, length, isFence := markdownFence(line)
+		if fenceCharacter != 0 {
+			output.Write(line)
+			if isFence && character == fenceCharacter && length >= fenceLength && markdownFenceHasOnlyWhitespaceAfterRun(line, length) {
+				fenceCharacter = 0
+				fenceLength = 0
+			}
+			continue
+		}
+		if isFence {
+			fenceCharacter = character
+			fenceLength = length
+			output.Write(line)
+			continue
+		}
+		if isIndentedMarkdownCode(line) {
+			output.Write(line)
+			continue
+		}
+		if protected, ok := protectStandaloneMathDelimiter(line); ok {
+			output.Write(protected)
+			continue
+		}
+		output.Write(protectInlineMathDelimiters(line))
+	}
+	return output.Bytes()
+}
+
+func markdownFence(line []byte) (byte, int, bool) {
+	index := 0
+	for index < len(line) && index < 4 && line[index] == ' ' {
+		index++
+	}
+	if index > 3 || index >= len(line) || (line[index] != '`' && line[index] != '~') {
+		return 0, 0, false
+	}
+	character := line[index]
+	start := index
+	for index < len(line) && line[index] == character {
+		index++
+	}
+	if index-start < 3 {
+		return 0, 0, false
+	}
+	return character, index - start, true
+}
+
+func markdownFenceHasOnlyWhitespaceAfterRun(line []byte, runLength int) bool {
+	index := 0
+	for index < len(line) && index < 4 && line[index] == ' ' {
+		index++
+	}
+	index += runLength
+	for index < len(line) {
+		switch line[index] {
+		case ' ', '\t', '\r', '\n':
+			index++
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isIndentedMarkdownCode(line []byte) bool {
+	return len(line) > 0 && (line[0] == '\t' || (len(line) >= 4 && bytes.Equal(line[:4], []byte("    "))))
+}
+
+func protectStandaloneMathDelimiter(line []byte) ([]byte, bool) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) != 2 || trimmed[0] != '\\' || !strings.ContainsRune("()[]", rune(trimmed[1])) {
+		return nil, false
+	}
+	index := bytes.Index(line, trimmed)
+	protected := make([]byte, 0, len(line)+1)
+	protected = append(protected, line[:index]...)
+	protected = append(protected, '\\', '\\', trimmed[1])
+	protected = append(protected, line[index+len(trimmed):]...)
+	return protected, true
+}
+
+func protectInlineMathDelimiters(line []byte) []byte {
+	var output bytes.Buffer
+	output.Grow(len(line) + 4)
+
+	for index := 0; index < len(line); {
+		if line[index] == '`' {
+			runLength := repeatedByteRun(line, index, '`')
+			closing := findMatchingBacktickRun(line, index+runLength, runLength)
+			if closing < 0 {
+				output.Write(line[index:])
+				break
+			}
+			output.Write(line[index : closing+runLength])
+			index = closing + runLength
+			continue
+		}
+
+		if line[index] == '\\' && (index == 0 || line[index-1] != '\\') && index+1 < len(line) && (line[index+1] == '(' || line[index+1] == '[') {
+			closingCharacter := byte(')')
+			if line[index+1] == '[' {
+				closingCharacter = ']'
+			}
+			closing := findSingleBackslashDelimiter(line, index+2, closingCharacter)
+			if closing >= 0 {
+				output.WriteByte('\\')
+				output.WriteByte('\\')
+				output.WriteByte(line[index+1])
+				output.Write(line[index+2 : closing])
+				output.WriteByte('\\')
+				output.WriteByte('\\')
+				output.WriteByte(closingCharacter)
+				index = closing + 2
+				continue
+			}
+		}
+
+		output.WriteByte(line[index])
+		index++
+	}
+	return output.Bytes()
+}
+
+func repeatedByteRun(value []byte, start int, character byte) int {
+	index := start
+	for index < len(value) && value[index] == character {
+		index++
+	}
+	return index - start
+}
+
+func findMatchingBacktickRun(line []byte, start, runLength int) int {
+	for index := start; index < len(line); {
+		if line[index] != '`' {
+			index++
+			continue
+		}
+		length := repeatedByteRun(line, index, '`')
+		if length == runLength {
+			return index
+		}
+		index += length
+	}
+	return -1
+}
+
+func findSingleBackslashDelimiter(line []byte, start int, closingCharacter byte) int {
+	for index := start; index+1 < len(line); index++ {
+		if line[index] == '\\' && line[index+1] == closingCharacter && (index == 0 || line[index-1] != '\\') {
+			return index
+		}
+	}
+	return -1
 }
 
 func (s *Server) extractTitle(content string) string {
@@ -1228,17 +1540,37 @@ func main() {
 		fmt.Println("HTTP security headers disabled")
 	}
 
-	// Create content directory if it doesn't exist
+	// A configured volume identity must never bootstrap an absent mount.
+	if os.Getenv("SYNC_STORAGE_ID") != "" {
+		if info, err := os.Stat(contentDir); err != nil || !info.IsDir() {
+			log.Fatal("Configured document volume is unavailable")
+		}
+	}
 	if err := os.MkdirAll(contentDir, 0755); err != nil {
 		log.Fatal("Failed to create content directory:", err)
 	}
 
-	server := NewServer(contentDir, port, enableSecurityHeaders)
-
-	// Ensure sample content exists if directory is empty
-	if err := server.ensureSampleContent(); err != nil {
-		log.Printf("Warning: Failed to create sample content: %v", err)
+	server := NewServerWithWriteToken(contentDir, port, enableSecurityHeaders, os.Getenv("API_WRITE_TOKEN"))
+	if err := server.loadManagementUsers(os.Getenv("MANAGEMENT_ACCOUNTS_FILE")); err != nil {
+		log.Fatal("Could not load management login configuration")
 	}
+
+	// Seed only a new volume. An existing empty replica can mean deliberate deletions.
+	if _, err := os.Stat(filepath.Join(contentDir, ".sync-root-id")); os.IsNotExist(err) && os.Getenv("SYNC_STORAGE_ID") == "" {
+		if err := server.ensureSampleContent(); err != nil {
+			log.Printf("Warning: Failed to create sample content: %v", err)
+		}
+	}
+	server.apiWriteMu.Lock()
+	syncErr := server.refreshSyncLocked()
+	server.apiWriteMu.Unlock()
+	if syncErr != nil {
+		log.Fatal("Document state or storage identity is unavailable")
+	}
+	if os.Getenv("SYNC_INIT_ONLY") == "1" {
+		return
+	}
+	go server.runSyncSchedule()
 
 	log.Fatal(server.Start())
 }

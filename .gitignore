@@ -26,6 +26,13 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
+.runtime.env*
+.management-users*.json
+.sync-*
+.baseline*
+secrets/
 
 # Editor/IDE
 # .idea/

@@ -63,10 +63,12 @@ func TestDiagnosticRoutesAndHeaders(t *testing.T) {
 		t.Fatalf("diagnostic page status = %d", page.Code)
 	}
 	for _, expected := range []string{
-		"Mermaid 浏览器能力诊断",
-		"/__diag/assets/bootstrap-v1.js",
+		"Markdown 浏览器能力诊断",
+		diagnosticBootstrapPath,
 		"/__diag/assets/style-v1.css",
 		"language-mermaid",
+		"katex-inline-probe",
+		"katex-display-probe",
 	} {
 		if !strings.Contains(page.Body.String(), expected) {
 			t.Errorf("diagnostic page does not contain %q", expected)
@@ -108,7 +110,7 @@ func TestDiagnosticAssetsAndMetadata(t *testing.T) {
 		contentType string
 		contains    string
 	}{
-		{"/__diag/assets/bootstrap-v1.js", "text/javascript", "XMLHttpRequest"},
+		{diagnosticBootstrapPath, "text/javascript", "XMLHttpRequest"},
 		{"/__diag/assets/style-v1.css", "text/css", ".diagram-output"},
 		{"/__diag/assets/probe-es2015-v1.js", "text/javascript", "__diagProbeES2015"},
 		{"/__diag/assets/probe-es2017-v1.js", "text/javascript", "__diagProbeES2017"},
@@ -144,7 +146,22 @@ func TestDiagnosticAssetsAndMetadata(t *testing.T) {
 	}
 
 	meta := get(t, handler, "/__diag/meta.json")
-	for _, expected := range []string{"11.16.0", mermaidLibraryPath, "mermaidSHA256"} {
+	for _, expected := range []string{
+		"11.16.0",
+		mermaidLibraryPath,
+		mermaidLegacyLibraryPath,
+		mermaidModernSyntaxProbePath,
+		mermaidLoaderPath,
+		mermaidInitPath,
+		katexVersion,
+		katexLibraryPath,
+		katexAutoRenderPath,
+		katexStylePath,
+		katexInitPath,
+		katexReaderStylePath,
+		"mermaidSHA256",
+		"katexSHA256",
+	} {
 		if !strings.Contains(meta.Body.String(), expected) {
 			t.Errorf("metadata does not contain %q", expected)
 		}
@@ -160,6 +177,25 @@ func TestDiagnosticBootstrapUsesES5Syntax(t *testing.T) {
 		if !bytes.Contains(diagnosticBootstrap, []byte(expected)) {
 			t.Errorf("diagnostic bootstrap does not contain %q", expected)
 		}
+	}
+	for _, expected := range []string{
+		"report.network.modernSyntaxProbePath",
+		"report.network.loaderPath",
+		"report.network.initPath",
+		"production-sequence-probe",
+		"report.network.katexPath",
+		"report.network.katexAutoRenderPath",
+		"report.network.katexStylePath",
+		"report.network.katexInitPath",
+		"katex-inline-probe",
+		"katex-display-probe",
+	} {
+		if !bytes.Contains(diagnosticBootstrap, []byte(expected)) {
+			t.Errorf("diagnostic bootstrap does not contain %q", expected)
+		}
+	}
+	if bytes.Contains(diagnosticBootstrap, []byte("/assets/mermaid-init-v")) {
+		t.Fatal("diagnostic bootstrap must not hard-code a versioned production initializer path")
 	}
 }
 

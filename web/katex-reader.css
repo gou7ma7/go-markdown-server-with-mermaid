@@ -1,0 +1,28 @@
+.katex {
+    font-size: 1.08em;
+}
+
+.katex-display {
+    margin: 1rem 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.25rem 0;
+}
+
+.katex-display > .katex {
+    min-width: max-content;
+    text-align: center;
+}
+
+.katex-error {
+    color: #a3261f !important;
+    font-family: monospace;
+    white-space: pre-wrap;
+}
+
+@media (prefers-color-scheme: dark) {
+    .katex-error {
+        color: #ff8a80 !important;
+    }
+}

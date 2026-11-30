@@ -41,3 +41,9 @@ Thumbs.db
 # Temporary files
 tmp/
 temp/
+.env*
+.runtime.env*
+.management-users*.json
+.sync-*
+.baseline*
+secrets/

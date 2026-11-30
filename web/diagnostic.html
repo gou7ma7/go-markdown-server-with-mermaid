@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mermaid 浏览器能力诊断</title>
+  <title>Markdown 浏览器能力诊断</title>
   <link rel="stylesheet" href="/__diag/assets/style-v1.css">
-  <script src="/__diag/assets/bootstrap-v1.js"></script>
+  <script src="/__diag/assets/bootstrap-v3.js"></script>
 </head>
 <body>
   <main class="page">
-    <h1>Mermaid 浏览器能力诊断</h1>
+    <h1>Markdown 浏览器能力诊断</h1>
     <p class="intro">此页面不读取 GPS、摄像头、麦克风、文件或账号。检测结果会自动保存到这台 NAS 的内存中，容器重启后清空。</p>
 
     <section class="card current-device">
@@ -26,8 +26,15 @@
         <li id="step-network" class="step pending"><strong>NAS 资源访问</strong><span>等待</span></li>
         <li id="step-mermaid" class="step pending"><strong>Mermaid 11 手动渲染</strong><span>等待</span></li>
         <li id="step-production" class="step pending"><strong>生产初始化脚本</strong><span>等待</span></li>
+        <li id="step-katex" class="step pending"><strong>KaTeX 公式渲染</strong><span>等待</span></li>
         <li id="step-upload" class="step pending"><strong>报告自动上传</strong><span>等待</span></li>
       </ol>
+    </section>
+
+    <section class="card">
+      <h2>KaTeX 公式测试</h2>
+      <div id="katex-inline-probe" class="diagram-output">行内公式：\(y = \sum_{e=1}^{E} p_e f_e(x)\)</div>
+      <div id="katex-display-probe" class="diagram-output">\[\frac{1}{n}\sum_{i=1}^{n}x_i\]</div>
     </section>
 
     <section class="card">
@@ -56,8 +63,17 @@
     <section class="card">
       <h2>与生产页面相同的测试</h2>
       <div id="production-probe-wrapper" class="diagram-output">
-        <pre id="production-probe"><code class="language-mermaid">flowchart TD
+        <div id="production-flowchart-probe">
+          <pre><code class="language-mermaid">flowchart TD
   A[Markdown 源码] --&gt; B[浏览器中的 SVG]</code></pre>
+        </div>
+        <div id="production-sequence-probe">
+          <pre><code class="language-mermaid">sequenceDiagram
+  participant U as 用户
+  participant S as Markdown 服务
+  U-&gt;&gt;S: 请求文档
+  S--&gt;&gt;U: 返回 SVG 时序图</code></pre>
+        </div>
       </div>
     </section>
 

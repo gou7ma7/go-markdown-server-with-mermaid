@@ -60,15 +60,14 @@ func TestNavigationUsesFileNamesAndFirstHeadings(t *testing.T) {
 		`<nav aria-label="Markdown navigation">`,
 		`href="/"><span class="nav-label">Home · Start here</span><span class="nav-updated">刚刚</span></a>`,
 		`href="/1" class="active" aria-current="page"><span class="nav-label">1 · ChipDocs MCP – Onboarding</span><span class="nav-updated">刚刚</span></a>`,
-		`href="/docs/"><span class="nav-label">docs · Documentation</span><span class="nav-updated">刚刚</span></a>`,
-		`href="/docs/setup%20guide"><span class="nav-label">docs/setup guide · Setup</span><span class="nav-updated">刚刚</span></a>`,
+		`href="/docs/"><span class="nav-label">▸ docs</span><span class="nav-updated">刚刚</span></a>`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Errorf("page does not contain %q", expected)
 		}
 	}
-	if strings.Contains(body, ".md") {
-		t.Fatal("navigation should not expose Markdown filename extensions")
+	if strings.Contains(body, `href="/docs/setup%20guide"`) {
+		t.Fatal("root navigation should not list a folder's children")
 	}
 }
 
@@ -141,6 +140,79 @@ func TestMarkdownPathsAllowReadableFileNames(t *testing.T) {
 	}
 }
 
+func writeAPIRequest(t *testing.T, server *Server, method, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		request.Header.Set("X-API-Write-Token", token)
+	}
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+	} else {
+		request.Header.Set("Content-Type", "text/markdown; charset=utf-8")
+	}
+	recorder := httptest.NewRecorder()
+	server.Handler().ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestWriteAPIReplacesMarkdownWithBearerToken(t *testing.T) {
+	server := testServer(t, "# Original\n", true)
+	server.apiWriteToken = "write-test-token"
+
+	unauthorized := writeAPIRequest(t, server, http.MethodPut, "/api/v1/documents/index.md", "", "# Replaced\n")
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized status = %d, want %d", unauthorized.Code, http.StatusUnauthorized)
+	}
+
+	replaced := writeAPIRequest(t, server, http.MethodPut, "/api/v1/documents/index.md", "write-test-token", "# Replaced\n\nNew content.\n")
+	if replaced.Code != http.StatusOK {
+		t.Fatalf("replace status = %d, want %d: %s", replaced.Code, http.StatusOK, replaced.Body.String())
+	}
+	content, err := os.ReadFile(filepath.Join(server.contentDir, "index.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(content), "# Replaced\n\nNew content.\n"; got != want {
+		t.Fatalf("document = %q, want %q", got, want)
+	}
+}
+
+func TestWriteAPIAppendsDatedSection(t *testing.T) {
+	server := testServer(t, "# Original\n\nExisting content.\n", true)
+	server.apiWriteToken = "write-test-token"
+
+	response := writeAPIRequest(t, server, http.MethodPost, "/api/v1/documents/index.md/append", "write-test-token", `{"title":"New notes","content":"Added paragraph."}`)
+	if response.Code != http.StatusOK {
+		t.Fatalf("append status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	content, err := os.ReadFile(filepath.Join(server.contentDir, "index.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSection := "## " + time.Now().Format("2006-01-02") + " · New notes\n\nAdded paragraph.\n"
+	if !strings.HasSuffix(string(content), wantSection) {
+		t.Fatalf("document %q does not end with %q", content, wantSection)
+	}
+}
+
+func TestWriteAPIRejectsUnsafeFilenameAndMissingConfiguration(t *testing.T) {
+	server := testServer(t, "# Original\n", true)
+	server.apiWriteToken = "write-test-token"
+
+	unsafe := writeAPIRequest(t, server, http.MethodPut, "/api/v1/documents/notes/secret.md", "write-test-token", "# No\n")
+	if unsafe.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe filename status = %d, want %d", unsafe.Code, http.StatusBadRequest)
+	}
+
+	server.apiWriteToken = ""
+	disabled := writeAPIRequest(t, server, http.MethodPut, "/api/v1/documents/index.md", "write-test-token", "# No\n")
+	if disabled.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unconfigured API status = %d, want %d", disabled.Code, http.StatusServiceUnavailable)
+	}
+}
+
 func TestMermaidAssetsAreOnlyLoadedWhenNeeded(t *testing.T) {
 	plain := testServer(t, "# Plain\n\n```go\nfmt.Println(\"hello\")\n```\n", true)
 	plainPage := get(t, plain.Handler(), "/")
@@ -175,6 +247,110 @@ func TestMermaidAssetsAreOnlyLoadedWhenNeeded(t *testing.T) {
 	}
 	if strings.Contains(body, "cdn.") {
 		t.Fatal("Mermaid page should only load self-hosted assets")
+	}
+}
+
+func TestKatexAssetsAreOnlyLoadedWhenNeeded(t *testing.T) {
+	plain := testServer(t, "# Plain\n\nNo formulas here.\n", true)
+	plainPage := get(t, plain.Handler(), "/")
+	if strings.Contains(plainPage.Body.String(), "/assets/katex") {
+		t.Fatal("plain Markdown page unexpectedly loads KaTeX assets")
+	}
+
+	withMath := testServer(t, "# Formula\n\n$y = \\sum_{e=1}^{E} p_e f_e(x)$\n", true)
+	mathPage := get(t, withMath.Handler(), "/")
+	body := mathPage.Body.String()
+	for _, expected := range []string{
+		`class="math inline"`,
+		katexLibraryPath,
+		katexAutoRenderPath,
+		katexStylePath,
+		katexReaderStylePath,
+		katexInitPath,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("math page does not contain %q", expected)
+		}
+	}
+	if strings.Contains(body, "cdn.") {
+		t.Fatal("math page should only load self-hosted assets")
+	}
+}
+
+func TestBackslashMathDelimitersSurviveMarkdown(t *testing.T) {
+	server := testServer(t, "# Formula\n\n\\(y = \\sum\\_{e=1}^{E} p\\_e f\\_e(x)\\)\n", true)
+	page := get(t, server.Handler(), "/")
+	body := page.Body.String()
+	if !strings.Contains(body, `\(y = \sum_{e=1}^{E} p_e f_e(x)\)`) {
+		t.Fatalf("backslash formula delimiters did not survive Markdown: %s", body)
+	}
+	if !strings.Contains(body, katexInitPath) {
+		t.Fatal("backslash formula page did not load KaTeX")
+	}
+}
+
+func TestMathDelimiterPreservationSkipsCode(t *testing.T) {
+	source := []byte("Inline `\\(not math\\)` code.\n\n```text\n\\[also not math\\]\n```\n")
+	if got := preserveBackslashMathDelimiters(source); !bytes.Equal(got, source) {
+		t.Fatalf("code content changed:\n got %q\nwant %q", got, source)
+	}
+}
+
+func TestEmbeddedKatexAssets(t *testing.T) {
+	server := testServer(t, "# Test\n", true)
+	tests := []struct {
+		path        string
+		contentType string
+		contains    string
+	}{
+		{katexLibraryPath, "text/javascript", "0.16.47"},
+		{katexAutoRenderPath, "text/javascript", "renderMathInElement"},
+		{katexStylePath, "text/css", "@font-face"},
+		{katexInitPath, "text/javascript", "renderMathInElement"},
+		{katexReaderStylePath, "text/css", ".katex-display"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			response := get(t, server.Handler(), test.path)
+			if response.Code != http.StatusOK {
+				t.Fatalf("status = %d", response.Code)
+			}
+			if !strings.HasPrefix(response.Header().Get("Content-Type"), test.contentType) {
+				t.Errorf("Content-Type = %q", response.Header().Get("Content-Type"))
+			}
+			if response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+				t.Errorf("Cache-Control = %q", response.Header().Get("Cache-Control"))
+			}
+			if !strings.Contains(response.Body.String(), test.contains) {
+				t.Errorf("asset does not contain %q", test.contains)
+			}
+		})
+	}
+
+	font := get(t, server.Handler(), katexAssetPrefix+"fonts/KaTeX_Main-Regular.woff2")
+	if font.Code != http.StatusOK {
+		t.Fatalf("font status = %d", font.Code)
+	}
+	if !strings.HasPrefix(font.Header().Get("Content-Type"), "font/woff2") {
+		t.Errorf("font Content-Type = %q", font.Header().Get("Content-Type"))
+	}
+
+	missing := get(t, server.Handler(), katexAssetPrefix+"missing.js")
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing KaTeX asset status = %d, want 404", missing.Code)
+	}
+}
+
+func TestKatexInitializerUsesLegacyCompatibleSyntax(t *testing.T) {
+	forbidden := regexp.MustCompile("(?m)\\b(?:async|await|const|let|class)\\b|=>|\\?\\.|\\?\\?|`|\\.replaceWith\\(|Array\\.from\\(")
+	if match := forbidden.Find(katexInit); match != nil {
+		t.Fatalf("KaTeX initializer contains syntax or APIs unavailable to legacy WebViews: %q", match)
+	}
+	for _, expected := range []string{"renderMathInElement", `trust: false`, `output: "html"`, "__katexRuntime"} {
+		if !bytes.Contains(katexInit, []byte(expected)) {
+			t.Errorf("KaTeX initializer does not contain %q", expected)
+		}
 	}
 }
 
