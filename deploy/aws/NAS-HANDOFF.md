@@ -63,7 +63,7 @@ AWS 网站每日 **08:00–22:00，Asia/Shanghai（UTC+8）** 提供服务；08:
 
 为什么：午夜时云端已关机。21:30 留出处理和重试时间，又能把当天两边的变更集中对齐。时间用于调度和显示；决定文件冲突时使用版本和共同基线，不用哪台机器的修改时间更晚来强行选赢家。
 
-请检查 NAS 侧重试逻辑。基础客户端目前失败后每五分钟重试；对于 `503 scheduled_shutdown`，应保留待处理批次、遵守 `Retry-After`，并延迟到下一在线窗口，例如次日 08:10。不要在关闭时段持续重试，也不要每次重试重建批次或生成新的操作身份。若暂未增加在线窗口判断，先在在线时段手动恢复任务。
+NAS 客户端已补充持久化延期重试：配置 `SYNC_REMOTE_OPEN=08:00`、`SYNC_REMOTE_CLOSE=22:00`、`SYNC_REMOTE_TIMEZONE=Asia/Shanghai`、`SYNC_REMOTE_READY_DELAY=10m`。对于 `503 scheduled_shutdown` 或限流，保留原批次并遵守 `Retry-After`；未提供该头时自动任务按五分钟退避，在关闭时段延至下个在线窗口。普通无 Retry-After 的故障仍可手动重试。隔天 08:10 续跑前一晚失败批次，不会跳过当天 21:30 的对齐；预览失败不触发后台发布。用户已确认验证成功后启用 21:30。
 
 401、403、429、503、超时、TLS 错误、登录重定向和解析失败都表示本次连接/操作失败。**不能把失败响应替换成“云端没有文章”，更不能因此删除 NAS 文件或清空回收站。**
 
@@ -94,7 +94,7 @@ AWS 网站每日 **08:00–22:00，Asia/Shanghai（UTC+8）** 提供服务；08:
 | 云端 HTTP 保护从业务代码中整理出来 | `deploy/aws/httpguard/`、`deploy/aws/origin-guard.conf`、`deploy/aws/cloudfront-free.json` | NAS 同步请求不增加来源秘密。NAS 本机不要套用 AWS 的 origin-guard 配置；若使用更新后的源码构建，须连同该 Go 包一起取得，Docker 构建会编译它 |
 | 双向业务语义和接口约定 | `SYNC.md`、`SYNC_API.md` | 以协议约定实现同步，业务流程复用现有客户端；部署文件放在 `deploy/aws/`，不维护另一套长期业务分支 |
 
-NAS 侧从 `main` 获取共享版本，升级前确认源码包含 `folder_filter.go`、`sync_gc.go` 和 `deploy/aws/httpguard/`，再重建原容器；内容挂载与节点身份保持。不要只根据 `git pull` 命令成功就判断已升级。协议 1 的同步客户端不需要因来源校验更换 NAS 凭据。
+NAS 侧从 `main` 获取共享版本，升级前确认源码包含 `folder_filter.go`、`sync_gc.go`、`sync_window.go` 和 `deploy/aws/httpguard/`，再重建原容器；内容挂载与节点身份保持。不要只根据 `git pull` 命令成功就判断已升级。协议 1 的同步客户端不需要因来源校验更换 NAS 凭据。
 
 图片一般很小，仍建议在新增时压缩，并在界面限制大图和批量上传。通过 fnOS 直接放入目录的文件不经过浏览器压缩检查；NAS Agent 应检查这类新增资源是否符合个人网站的小文件约定。协议的传输上限另见 `SYNC_API.md`，不能把较大的传输上限当作业务允许大图的承诺。
 

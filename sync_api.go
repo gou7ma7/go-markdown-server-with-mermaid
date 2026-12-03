@@ -421,10 +421,45 @@ func (s *Server) applySyncLocked(cmd syncApply) (syncItem, error) {
 		}
 	}
 	s.commitSyncIntentLocked(cmd, current, item)
+	if err := s.remapSyncTrashIdentityLocked(cmd); err != nil {
+		s.fileSync.InFlight[cmd.Operation] = syncIntent{Command: cmd, Before: current}
+		return syncItem{}, err
+	}
 	if err := s.saveSyncLocked(); err != nil {
 		return syncItem{}, err
 	}
 	return item, nil
+}
+
+// Initial identity adoption also associates the exact current trash revision.
+// Older or unrelated trash versions remain untouched.
+func (s *Server) remapSyncTrashIdentityLocked(cmd syncApply) error {
+	if cmd.OldID == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(s.contentDir, ".trash"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("trash state unavailable")
+	}
+	for _, entry := range entries {
+		record, err := s.readTrashRecord(entry.Name())
+		if err != nil {
+			continue
+		}
+		if record.SyncVersions[cmd.OldID] != cmd.Expected {
+			continue
+		}
+		delete(record.SyncVersions, cmd.OldID)
+		record.SyncVersions[cmd.Item.ID] = cmd.Item.Revision
+		data, _ := json.Marshal(record)
+		if err := atomicBytes(filepath.Join(s.contentDir, ".trash", record.ID, "record.json"), data, 0600); err != nil {
+			return errors.New("trash identity state save failed")
+		}
+	}
+	return nil
 }
 func (s *Server) commitSyncIntentLocked(cmd syncApply, before, item syncItem) {
 	if cmd.OldID != "" {

@@ -38,26 +38,31 @@ type syncJob struct {
 	Conflicts     []string     `json:"conflicts,omitempty"`
 	Preview       []syncAction `json:"preview,omitempty"`
 	ConflictPaths []string     `json:"conflictPaths,omitempty"`
+	NextRetry     string       `json:"nextRetryUtc,omitempty"`
 }
 type syncLedger struct {
-	InFlight    map[string]syncIntent          `json:"inFlight,omitempty"`
-	Requests    map[string]string              `json:"requestHashes,omitempty"`
-	Schema      int                            `json:"schema"`
-	Node        string                         `json:"node"`
-	Role        string                         `json:"role"`
-	Storage     string                         `json:"storage"`
-	Cursor      int64                          `json:"cursor"`
-	Items       map[string]syncItem            `json:"items"`
-	Applied     map[string]string              `json:"appliedOperations"`
-	Acks        map[string]syncAck             `json:"acknowledgedBatches"`
-	Peers       map[string]map[string]syncItem `json:"peers"`
-	Schedule    string                         `json:"nightTime,omitempty"`
-	Timezone    string                         `json:"timezone"`
-	Enabled     bool                           `json:"nightEnabled"`
-	LastNight   string                         `json:"lastNight,omitempty"`
-	LastJob     syncJob                        `json:"lastJob"`
-	LastSuccess string                         `json:"lastSuccessUtc,omitempty"`
-	Pending     *syncBatch                     `json:"pendingBatch,omitempty"`
+	InFlight        map[string]syncIntent          `json:"inFlight,omitempty"`
+	Requests        map[string]string              `json:"requestHashes,omitempty"`
+	Schema          int                            `json:"schema"`
+	Node            string                         `json:"node"`
+	Role            string                         `json:"role"`
+	Storage         string                         `json:"storage"`
+	Cursor          int64                          `json:"cursor"`
+	Items           map[string]syncItem            `json:"items"`
+	Applied         map[string]string              `json:"appliedOperations"`
+	Acks            map[string]syncAck             `json:"acknowledgedBatches"`
+	Peers           map[string]map[string]syncItem `json:"peers"`
+	Schedule        string                         `json:"nightTime,omitempty"`
+	Timezone        string                         `json:"timezone"`
+	Enabled         bool                           `json:"nightEnabled"`
+	LastNight       string                         `json:"lastNight,omitempty"`
+	NightAttemptDay string                         `json:"nightAttemptDay,omitempty"`
+	RetryNotBefore  string                         `json:"retryNotBeforeUtc,omitempty"`
+	RetrySync       bool                           `json:"retrySync,omitempty"`
+	RetryEnforced   bool                           `json:"retryEnforced,omitempty"`
+	LastJob         syncJob                        `json:"lastJob"`
+	LastSuccess     string                         `json:"lastSuccessUtc,omitempty"`
+	Pending         *syncBatch                     `json:"pendingBatch,omitempty"`
 }
 type syncIntent struct {
 	Command syncApply `json:"command"`
@@ -140,7 +145,7 @@ func atomicBytes(filename string, data []byte, mode os.FileMode) error {
 	return nil
 }
 func (s *Server) loadSyncLocked() error {
-	for _, name := range []string{".sync-root-id", ".sync-state.json", ".sync-state.json.bak", ".sync-blobs", ".sync-incoming", ".sync-conflicts"} {
+	for _, name := range []string{".sync-root-id", ".sync-state.json", ".sync-state.json.bak", ".sync-blobs", ".sync-incoming", ".sync-conflicts", ".trash"} {
 		if info, err := os.Lstat(filepath.Join(s.contentDir, name)); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("sync storage contains a symbolic link")
 		}

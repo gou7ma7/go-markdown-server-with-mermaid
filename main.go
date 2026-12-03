@@ -1589,6 +1589,9 @@ func main() {
 	if os.Getenv("SYNC_INIT_ONLY") == "1" {
 		return
 	}
+	if _, err := syncNextAvailability(time.Now()); err != nil {
+		log.Fatal(err)
+	}
 	go server.runSyncSchedule()
 
 	log.Fatal(server.Start())

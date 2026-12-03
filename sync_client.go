@@ -37,9 +37,16 @@ type syncPeer struct {
 	base, token, user, password string
 	client                      *http.Client
 }
-type syncHTTPError struct{ Status int }
+type syncHTTPError struct {
+	Status    int
+	RetryAt   time.Time
+	Scheduled bool
+}
 
 func (e syncHTTPError) Error() string {
+	if e.Scheduled {
+		return "云端处于休息时段，待下次在线窗口恢复同步"
+	}
 	return fmt.Sprintf("云端同步接口返回 HTTP %d", e.Status)
 }
 
@@ -86,7 +93,11 @@ func (p *syncPeer) request(method, path string, data []byte, contentType string)
 		return nil, nil, errors.New("无法读取云端响应")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, nil, syncHTTPError{response.StatusCode}
+		var detail struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(body, &detail)
+		return nil, nil, syncHTTPError{Status: response.StatusCode, RetryAt: parseSyncRetryAfter(response.Header.Get("Retry-After"), time.Now()), Scheduled: response.StatusCode == 503 && detail.Error == "scheduled_shutdown"}
 	}
 	return body, response.Header, nil
 }
@@ -154,7 +165,7 @@ func planSync(local, remote syncManifest, base map[string]syncItem) (*syncBatch,
 			continue
 		}
 		for rid, right := range r {
-			if lid != rid && !left.Deleted && !right.Deleted && sameSyncValue(left, right) {
+			if lid != rid && sameSyncValue(left, right) {
 				cmd := syncApply{Operation: operationID(remote.Node, left), Expected: right.Revision, OldID: rid, Item: left}
 				batch.Actions = append(batch.Actions, syncAction{Target: "remote", Command: cmd})
 				delete(r, rid)
@@ -257,7 +268,7 @@ func planSync(local, remote syncManifest, base map[string]syncItem) (*syncBatch,
 			targets = l
 		}
 		for otherID, other := range targets {
-			if !other.Deleted && otherID != action.Command.Item.ID && other.Path == action.Command.Item.Path {
+			if otherID != action.Command.Item.ID && other.Path == action.Command.Item.Path {
 				batch.Conflicts = append(batch.Conflicts, action.Command.Item.ID)
 				action.Done = true
 			}
@@ -364,6 +375,24 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 		return err
 	}
 	local := s.syncManifestLocked()
+	s.fileSync.RetrySync = !dryRun
+	now := time.Now()
+	ready, err := syncNextAvailability(now)
+	if err != nil {
+		s.apiWriteMu.Unlock()
+		s.recordSyncFailure(err, nil)
+		return err
+	}
+	if retry, e := time.Parse(time.RFC3339Nano, s.fileSync.RetryNotBefore); s.fileSync.RetryEnforced && e == nil && retry.After(ready) {
+		ready = retry
+	}
+	if ready.After(now) {
+		s.apiWriteMu.Unlock()
+		err := syncHTTPError{Status: 503, RetryAt: ready, Scheduled: true}
+		s.recordSyncFailure(err, nil)
+		return err
+	}
+	s.fileSync.RetryNotBefore = ""
 	s.fileSync.LastJob = syncJob{Status: "running", Started: utcNow()}
 	if err := s.saveSyncLocked(); err != nil {
 		s.apiWriteMu.Unlock()
@@ -372,7 +401,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	s.apiWriteMu.Unlock()
 	var remote syncManifest
 	if err := p.json("GET", "manifest", nil, &remote); err != nil {
-		s.finishSyncJob("failed", err.Error(), nil)
+		s.recordSyncFailure(err, nil)
 		return err
 	}
 	s.apiWriteMu.Lock()
@@ -383,7 +412,6 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	pending := cloneSyncBatch(s.fileSync.Pending)
 	s.apiWriteMu.Unlock()
 	var batch *syncBatch
-	var err error
 	if remote.Protocol != 1 || remote.Node == local.Node || remote.Role != "aws" {
 		err = errors.New("远端尚未成为独立 AWS 文档副本；不能同步到 NAS 自己")
 	}
@@ -391,7 +419,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 		err = errors.New("有另一云端副本的未完成批次；请先恢复原同步连接")
 	}
 	if err != nil {
-		s.finishSyncJob("failed", err.Error(), nil)
+		s.recordSyncFailure(err, nil)
 		return err
 	}
 	if !dryRun && pending != nil && pending.Peer == remote.Node {
@@ -400,7 +428,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 		batch, err = planSync(local, remote, base)
 	}
 	if err != nil {
-		s.finishSyncJob("failed", err.Error(), nil)
+		s.recordSyncFailure(err, nil)
 		return err
 	}
 	if dryRun {
@@ -428,7 +456,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 				err = s.copyBlobFromPeer(p, item)
 			}
 			if err != nil {
-				s.finishSyncJob("failed", err.Error(), batch)
+				s.recordSyncFailure(err, batch)
 				return err
 			}
 		}
@@ -448,13 +476,13 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 				conflict = strings.Contains(message, "revision changed") || strings.Contains(message, "path belongs") || strings.Contains(message, "referenced") || strings.Contains(message, "outside this batch")
 			}
 			if !conflict {
-				s.finishSyncJob("failed", err.Error(), batch)
+				s.recordSyncFailure(err, batch)
 				return err
 			}
 			batch.Conflicts = append(batch.Conflicts, item.ID)
 			action.Done = true
 			if err := s.preserveSyncConflict(p, remote, item.ID); err != nil {
-				s.finishSyncJob("failed", err.Error(), batch)
+				s.recordSyncFailure(err, batch)
 				return err
 			}
 			s.apiWriteMu.Lock()
@@ -479,7 +507,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	}
 	for _, id := range batch.Conflicts {
 		if err := s.preserveSyncConflict(p, remote, id); err != nil {
-			s.finishSyncJob("failed", err.Error(), batch)
+			s.recordSyncFailure(err, batch)
 			return err
 		}
 	}
@@ -502,7 +530,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	ack := syncAck{Batch: batch.ID, Peer: local.Node, Items: batch.Common}
 	if !batch.AckRemote {
 		if err := p.json("POST", "ack", ack, &map[string]bool{}); err != nil {
-			s.finishSyncJob("failed", err.Error(), batch)
+			s.recordSyncFailure(err, batch)
 			return err
 		}
 		batch.AckRemote = true
@@ -526,7 +554,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 		return err
 	}
 	if err := p.json("POST", "cleanup", ack, &map[string]int{}); err != nil {
-		s.finishSyncJob("failed", err.Error(), batch)
+		s.recordSyncFailure(err, batch)
 		return err
 	}
 	s.apiWriteMu.Lock()
@@ -599,6 +627,12 @@ func (s *Server) finishSyncJob(status, message string, batch *syncBatch) {
 		}
 	}
 	s.fileSync.LastJob = job
+	if status == "complete" || status == "partial" {
+		s.fileSync.RetryNotBefore = ""
+		s.fileSync.RetrySync = false
+		s.fileSync.RetryEnforced = false
+		s.fileSync.LastJob.NextRetry = ""
+	}
 	if status == "complete" {
 		s.fileSync.LastSuccess = job.Finished
 	}
@@ -609,36 +643,35 @@ func (s *Server) finishSyncJob(status, message string, batch *syncBatch) {
 func (s *Server) runSyncSchedule() {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
-	var retryAfter time.Time
 	for range ticker.C {
+		now := time.Now()
 		s.apiWriteMu.Lock()
 		state := s.fileSync
-		if state == nil || !state.Enabled || state.Role != "nas" || state.Schedule == "" {
-			s.apiWriteMu.Unlock()
-			continue
-		}
-		loc, err := time.LoadLocation(state.Timezone)
-		if err != nil {
-			s.apiWriteMu.Unlock()
-			continue
-		}
-		now := time.Now().In(loc)
-		day := now.Format("2006-01-02")
-		run := now.Format("15:04") >= state.Schedule && state.LastNight != day && time.Now().After(retryAfter)
-		s.apiWriteMu.Unlock()
+		run, day := syncScheduleDue(state, now)
 		if !run {
+			s.apiWriteMu.Unlock()
 			continue
 		}
-		retryAfter = time.Now().Add(5 * time.Minute)
+		// A resumed batch can predate today's scheduled scan. Finish it first.
+		if state.NightAttemptDay == "" && state.Pending == nil && day != "" {
+			state.NightAttemptDay = day
+		}
+		if err := s.saveSyncLocked(); err != nil {
+			s.apiWriteMu.Unlock()
+			continue
+		}
+		s.apiWriteMu.Unlock()
 		peer, err := configuredPeer()
 		if err != nil {
-			s.finishSyncJob("failed", err.Error(), nil)
+			s.recordSyncFailure(err, nil)
 			continue
 		}
-		// The worker mutex also excludes GUI/manual jobs. Failures retry after backoff.
 		if err := s.runFileSync(peer, false); err == nil {
 			s.apiWriteMu.Lock()
-			s.fileSync.LastNight = day
+			if s.fileSync.NightAttemptDay != "" {
+				s.fileSync.LastNight = s.fileSync.NightAttemptDay
+				s.fileSync.NightAttemptDay = ""
+			}
 			_ = s.saveSyncLocked()
 			s.apiWriteMu.Unlock()
 		}
@@ -700,6 +733,9 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	escaped := html.EscapeString
 	content := `<h1>同步设置</h1><p>节点：` + escaped(state.Role) + `；状态：` + escaped(state.LastJob.Status) + `</p><p>` + escaped(state.LastJob.Message) + `</p><p>只在刷新、手动同步或夜间任务时扫描，没有文件监听。</p>`
+	if state.LastJob.NextRetry != "" {
+		content += `<p>下次重试（UTC）：` + escaped(state.LastJob.NextRetry) + `</p>`
+	}
 	content += `<p>最近成功（UTC）：` + escaped(state.LastSuccess) + `；待同步：` + strconv.Itoa(pendingCount) + `；冲突：` + strconv.Itoa(conflictCount) + `</p>`
 	if len(state.LastJob.Preview) > 0 {
 		content += `<ul>`

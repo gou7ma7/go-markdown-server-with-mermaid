@@ -20,7 +20,8 @@ found if refresh was forgotten.
 **同步设置** provides preview, manual alignment, last successful run (UTC), pending
 count, conflict count, and an optional nightly time and IANA timezone. The default
 is disabled, with no chosen time and `Asia/Shanghai` as its timezone. A failed
-nightly task retries with five-minute backoff. Manual and nightly jobs share a
+nightly task honors Retry-After (five-minute backoff when absent), persists its
+next attempt, and waits for the configured remote online window. Manual and nightly jobs share a
 mutex. One server process must own each content volume; do not run replicas on
 the same JSON state file.
 
@@ -125,8 +126,14 @@ Use an online synchronization time for a scheduled replica. The current service
 is available 08:00-22:00 in Asia/Shanghai; 21:30 is the recommended NAS schedule.
 A scheduled-shutdown 503 is an unavailable peer, never an empty manifest or a
 delete instruction. The basic scheduler retries failures every five minutes;
-NAS-side integration should defer a scheduled-shutdown retry until the next
-online window, respecting Retry-After. See `deploy/aws/NAS-HANDOFF.md` for the
+The NAS client defers a scheduled-shutdown retry until the next online window,
+respecting Retry-After. Configure `SYNC_REMOTE_OPEN=08:00`,
+`SYNC_REMOTE_CLOSE=22:00`, `SYNC_REMOTE_TIMEZONE=Asia/Shanghai`, and
+`SYNC_REMOTE_READY_DELAY=10m` for the current replica. Without an explicit window,
+other deployments retain always-online behavior. A morning retry completes the
+previous night without skipping the coming evening. Manual/preview errors never
+turn an unavailable peer into an empty manifest; preview failures do not authorize
+a background publishing retry. See `deploy/aws/NAS-HANDOFF.md` for the
 NAS agent's integration and acceptance tasks.
 
 ## Validation

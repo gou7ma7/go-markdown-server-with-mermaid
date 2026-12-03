@@ -94,7 +94,8 @@ Only revisions in that peer's persisted acknowledgment are eligible. A trash
 entry is removed only when every associated ID/revision still equals both the
 current state and the acknowledged list. New changes/conflicts/unrelated trash
 are retained. Response is `{"removed":N}`. This never clears fnOS system trash,
-other apps, tombstones, receipts or the snapshot cache.
+other apps, tombstones or receipts. Only unreferenced snapshots older than seven
+days may be collected under the conservative guards documented in SYNC.md.
 
 JSON routes return `application/json`; malformed requests are 400, missing
 machine authentication 401, version/safety conflicts 409, and unavailable state
@@ -128,6 +129,9 @@ never the append endpoint.
 
 Writes arriving after the frozen manifests remain new revisions for the next
 batch. Timezone differences cannot choose a winner. Initial sync merges lists
-and reports path conflicts; run preview before first alignment. Self-proxy node
+and reports path conflicts; run preview before first alignment. Different IDs at
+the same path, including a live copy opposite a tombstone, remain conflicts until
+explicitly resolved. Identical resolved copies can adopt one identity; only the
+exact current trash revision is reassociated, preserving older records. Self-proxy node
 or a non-`aws` remote role is rejected. The protocol must target independent AWS
 storage before NAS-offline reading can work.

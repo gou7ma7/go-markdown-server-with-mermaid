@@ -48,6 +48,10 @@ func (s *Server) recoverSyncIntentsLocked() error {
 				}
 			}
 			s.commitSyncIntentLocked(intent.Command, intent.Before, item)
+			if err := s.remapSyncTrashIdentityLocked(intent.Command); err != nil {
+				s.fileSync.InFlight[operation] = intent
+				return err
+			}
 		} else if intent.Before.ID != "" && !intent.Before.Deleted {
 			if _, err := os.Stat(old); os.IsNotExist(err) {
 				if intent.Before.Kind == "directory" {
