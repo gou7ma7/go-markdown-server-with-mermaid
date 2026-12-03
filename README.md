@@ -251,6 +251,19 @@ Management pages provide upload, folder creation, trash/restore and sync setting
 As in the upstream project, an unknown Markdown route falls back to
 `content/index.md` when that file exists.
 
+## Folder visibility filter
+
+Directory navigation hides `js_backup`, `images`, `lost+found`, and all folders
+whose names begin with `.`. The defaults apply at every directory level.
+Set `FOLDER_FILTER=archive,drafts` to hide additional directory basenames; names
+are literal and case-sensitive. Restart the application after changing this
+setting. Default filters remain active.
+
+The filter changes directory listings only. It does not delete files, block
+direct article/image links or remove image resources from synchronization. A
+file such as `images.md` stays visible. Dot-prefixed internal state remains
+protected by the existing path checks and is not synchronized.
+
 ## Browser diagnostics
 
 `/__diag/` is a self-contained browser capability probe for troubleshooting

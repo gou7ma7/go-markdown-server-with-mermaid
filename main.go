@@ -138,6 +138,7 @@ type storedDiagnosticReport struct {
 
 type Server struct {
 	contentDir            string
+	folderFilter          folderFilter
 	port                  string
 	enableSecurityHeaders bool
 	apiWriteToken         string
@@ -170,6 +171,7 @@ func NewServer(contentDir, port string, enableSecurityHeaders bool) *Server {
 func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool, apiWriteToken string) *Server {
 	return &Server{
 		contentDir:            contentDir,
+		folderFilter:          newFolderFilter(os.Getenv("FOLDER_FILTER")),
 		port:                  port,
 		enableSecurityHeaders: enableSecurityHeaders,
 		apiWriteToken:         apiWriteToken,

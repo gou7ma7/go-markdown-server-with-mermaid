@@ -270,7 +270,7 @@ func (s *Server) directoryItems(directory, activeFile string) ([]navigationItem,
 	items := make([]navigationItem, 0, len(entries))
 	now := time.Now()
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") || entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && !supportedFile(entry.Name())) {
+		if strings.HasPrefix(entry.Name(), ".") || (entry.IsDir() && s.folderFilter.hidesDirectory(entry.Name())) || entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && !supportedFile(entry.Name())) {
 			continue
 		}
 		file := filepath.Join(directory, entry.Name())
