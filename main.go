@@ -23,6 +23,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go-markdown-server/deploy/aws/httpguard"
+
 	"github.com/gomarkdown/markdown"
 	"github.com/gomarkdown/markdown/html"
 	"github.com/gomarkdown/markdown/parser"
@@ -176,7 +178,22 @@ func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool
 
 func (s *Server) Start() error {
 	fmt.Printf("Starting server on port %s, serving content from %s\n", s.port, s.contentDir)
-	return http.ListenAndServe(":"+s.port, s.Handler())
+	var handler http.Handler = s.Handler()
+	if os.Getenv("REQUIRE_HTTP_BASIC") == "1" {
+		var err error
+		handler, err = httpguard.Wrap(handler, httpguard.Config{
+			Users:            s.managementUsers,
+			PublicHost:       os.Getenv("PUBLIC_HOST"),
+			RateLimitEnabled: os.Getenv("READER_RATE_LIMIT_ENABLED") != "0",
+			RequireOriginKey: os.Getenv("READER_REQUIRE_ORIGIN_KEY") == "1",
+			OriginKeyFile:    os.Getenv("READER_ORIGIN_KEY_FILE"),
+		})
+		if err != nil {
+			return err
+		}
+	}
+	server := &http.Server{Addr: ":" + s.port, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	return server.ListenAndServe()
 }
 
 // Handler returns the complete HTTP handler used by the server.

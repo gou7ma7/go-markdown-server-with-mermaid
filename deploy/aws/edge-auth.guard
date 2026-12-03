@@ -1,0 +1,13 @@
+rule EDGE_AUTH_FREE_IPV6_ORIGIN {
+  Resources.SavedRequest.Properties.AutoPublish == true
+  Resources.SavedRequest.Properties.FunctionConfig.Runtime == "cloudfront-js-2.0"
+  Resources.SavedRequest.Properties.FunctionCode exists
+  Resources.Distribution.Properties.DistributionConfig.Origins[*].CustomOriginConfig.IpAddressType == "ipv6"
+  Resources.Distribution.Properties.DistributionConfig.DefaultCacheBehavior.ViewerProtocolPolicy == "redirect-to-https"
+  Resources.Distribution.Properties.DistributionConfig.WebACLId exists
+}
+
+rule DISTRIBUTION_ORIGIN_IDENTITY {
+  Resources.Distribution.Properties.DistributionConfig.Origins[*].OriginCustomHeaders[*].HeaderName == "X-Reader-Origin-Key"
+  Resources.Distribution.Properties.DistributionConfig.Origins[*].OriginCustomHeaders[*].HeaderValue["Fn::Sub"] exists
+}

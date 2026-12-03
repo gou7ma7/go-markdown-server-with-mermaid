@@ -29,9 +29,9 @@
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <input type="hidden" name="directory" value="{{.Directory}}">
         <input type="hidden" name="return" value="{{.Return}}">
-        <label>选择文件（可多选）<input type="file" name="files" multiple required accept=".md,.txt,.csv,.log,.json,.yaml,.yml,.jpg,.jpeg,.png,.gif,.webp,.bmp"></label>
+        <label>选择一个文件<input type="file" name="files" required accept=".md,.txt,.csv,.log,.json,.yaml,.yml,.jpg,.jpeg,.png,.gif,.webp,.bmp"></label>
         <label>同名文件<select name="conflict"><option value="keep">保留两份</option><option value="replace">替换已有文件（原文件移入回收站）</option></select></label>
-        <div class="upload-actions"><span>文本 ≤ 5 MB，图片 ≤ 20 MB</span><button class="manager-button" type="submit">开始上传</button></div>
+        <div class="upload-actions"><span>文本 ≤ 2 MB，图片 ≤ 512 KB；大图可在浏览器压缩</span><button class="manager-button" type="submit">开始上传</button></div>
       </form>
     </section>
     <div class="folder-toolbar">

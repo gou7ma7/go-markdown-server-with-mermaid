@@ -1,0 +1,11 @@
+rule SECURE_ROOT_DISK_READER {
+  Resources.Reader.Properties.MetadataOptions.HttpTokens == "required"
+  Resources.Reader.Properties.CreditSpecification.CPUCredits == "standard"
+  Resources.Reader.Properties.NetworkInterfaces[*].AssociatePublicIpAddress == false
+  Resources.Reader.Properties.BlockDeviceMappings[*].Ebs.Encrypted == true
+  Resources.Reader.Properties.IamInstanceProfile !exists
+  Resources.ContentVolume !exists
+  Resources.VpcOrigin !exists
+  Resources.ReaderSecurityGroup.Properties.SecurityGroupIngress.0.SourcePrefixListId.Ref == "CloudFrontIpv6PrefixListId"
+  Resources.Ipv6Route.Properties.GatewayId.Ref == "InternetGateway"
+}

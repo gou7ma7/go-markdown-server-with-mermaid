@@ -1,0 +1,37 @@
+[Unit]
+Description=Markdown reader and document synchronization API
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/srv/nas-content
+
+[Service]
+Type=simple
+User=nas-reader
+Group=nas-reader
+WorkingDirectory=/srv/nas-content
+EnvironmentFile=/etc/nas-reader/runtime.env
+ExecStartPre=/usr/bin/test -d /srv/nas-content
+ExecStart=/opt/nas-reader/reader
+Restart=on-failure
+RestartSec=5
+UMask=0027
+MemoryHigh=200M
+MemoryMax=260M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/srv/nas-content
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The security group restricts ingress to CloudFront IPv6 origin addresses.
+# origin-guard.conf requires the distribution secret before trusting viewer headers.
+
+[Install]
+WantedBy=multi-user.target

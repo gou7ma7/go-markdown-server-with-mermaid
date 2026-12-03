@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -163,7 +164,8 @@ func (s *Server) handleSyncAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		count := s.cleanupSyncTrashLocked(versions)
-		syncJSON(w, 200, map[string]int{"removed": count})
+		collected := s.pruneSyncBlobsLocked(time.Now().Add(-7 * 24 * time.Hour))
+		syncJSON(w, 200, map[string]int{"removed": count, "snapshotsRemoved": collected})
 		return
 	}
 	syncJSON(w, 405, map[string]string{"error": "unsupported sync method"})

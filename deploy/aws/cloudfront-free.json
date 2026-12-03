@@ -1,0 +1,370 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Personal Markdown service: CloudFront FREE IPv6 origin, original login and night page, no emergency-stop counter or paid access logs.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@3"
+    },
+    "com.aws.cloudformation.Context": {
+      "arch": "browser -> CloudFront FREE WAF and reader access functions -> public IPv6 EC2 reader; HTTP origin, no paid access logs",
+      "must": [
+        "Original password is validated by edge auth and the AWS replica",
+        "No Cognito, API Gateway or Lambda authentication backend; original login UI",
+        "Cookie contains only expiry and HMAC; no password",
+        "Never log Basic headers or session tickets"
+      ]
+    }
+  },
+  "Parameters": {
+    "EnableDistribution": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    },
+    "OriginSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws:secretsmanager:us-east-1:547481975480:secret:.+",
+      "Description": "Reference only; secret values never in parameters"
+    },
+    "OriginSecretVersion": {
+      "Type": "String",
+      "AllowedPattern": "[A-Za-z0-9-]{32,64}"
+    },
+    "CachePolicyId": {
+      "Type": "String"
+    },
+    "OriginRequestPolicyId": {
+      "Type": "String"
+    },
+    "ResponseHeadersPolicyId": {
+      "Type": "String"
+    },
+    "PublicOriginDns": {
+      "Type": "String",
+      "Default": "24s79-g4h65-k3w58-etcey-itg67.ap-south-1.ip.aws",
+      "Description": "AWS-assigned IPv6 public DNS name for the same owned instance."
+    },
+    "FunctionNamePrefix": {
+      "Type": "String",
+      "Default": "nas-reader-access-20261202",
+      "AllowedPattern": "[a-zA-Z0-9_-]{1,50}",
+      "Description": "Accurate reader authentication function names, independent of the historical stack name."
+    }
+  },
+  "Conditions": {
+    "TrafficEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableDistribution"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "Distribution": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Retain the public URL while moving to CloudFront Free-eligible IPv6 origin. Login, CSRF context, machine credentials and night HTML remain. A distribution-specific origin key authenticates CloudFront requests before viewer-header trust at the Go origin.",
+          "must": [
+            "Retain distribution E2FAG7B9XPSI6X",
+            "Never restore ink-md.asia or Cloudflare origin",
+            "Disable authenticated content caching",
+            "Use the AWS-managed IPv6 origin prefix list at EC2",
+            "Keep origin Basic authentication and API write-token checks",
+            "Use GetAtt for function ARNs; never assemble references from historical names",
+            "Origin key is independent of Basic, API write token and cookie signing key",
+            "Header value is a Secrets Manager dynamic reference; never write or log plaintext",
+            "Forward methods and request bodies for browsing, publishing and synchronization"
+          ]
+        }
+      },
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "CodexNasMigration"
+          }
+        ],
+        "DistributionConfig": {
+          "Enabled": {
+            "Fn::If": [
+              "TrafficEnabled",
+              true,
+              false
+            ]
+          },
+          "Comment": "Personal Markdown service on IPv6 with CloudFront Free, original login and scheduled night page",
+          "HttpVersion": "http2and3",
+          "IPV6Enabled": true,
+          "PriceClass": "PriceClass_All",
+          "ViewerCertificate": {
+            "CloudFrontDefaultCertificate": true
+          },
+          "Origins": [
+            {
+              "Id": "ipv6-reader",
+              "DomainName": {
+                "Ref": "PublicOriginDns"
+              },
+              "CustomOriginConfig": {
+                "HTTPPort": 80,
+                "HTTPSPort": 443,
+                "OriginProtocolPolicy": "http-only",
+                "OriginSSLProtocols": [
+                  "TLSv1.2"
+                ],
+                "OriginReadTimeout": 30,
+                "OriginKeepaliveTimeout": 5,
+                "IpAddressType": "ipv6"
+              },
+              "OriginCustomHeaders": [
+                {
+                  "HeaderName": "X-Reader-Origin-Key",
+                  "HeaderValue": {
+                    "Fn::Sub": "{{resolve:secretsmanager:${OriginSecretArn}:SecretString:origin_key::${OriginSecretVersion}}}"
+                  }
+                }
+              ]
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "ipv6-reader",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": [
+              "DELETE",
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "PATCH",
+              "POST",
+              "PUT"
+            ],
+            "CachedMethods": [
+              "GET",
+              "HEAD"
+            ],
+            "CachePolicyId": {
+              "Ref": "CachePolicyId"
+            },
+            "OriginRequestPolicyId": {
+              "Ref": "OriginRequestPolicyId"
+            },
+            "ResponseHeadersPolicyId": {
+              "Ref": "ResponseHeadersPolicyId"
+            },
+            "Compress": false,
+            "FunctionAssociations": [
+              {
+                "EventType": "viewer-request",
+                "FunctionARN": {
+                  "Fn::GetAtt": [
+                    "SavedRequest",
+                    "FunctionMetadata.FunctionARN"
+                  ]
+                }
+              },
+              {
+                "EventType": "viewer-response",
+                "FunctionARN": {
+                  "Fn::GetAtt": [
+                    "SavedResponse",
+                    "FunctionMetadata.FunctionARN"
+                  ]
+                }
+              }
+            ]
+          },
+          "CustomErrorResponses": [
+            {
+              "ErrorCode": 400,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 403,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 404,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 405,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 414,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 500,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 501,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 502,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 503,
+              "ErrorCachingMinTTL": 0
+            },
+            {
+              "ErrorCode": 504,
+              "ErrorCachingMinTTL": 0
+            }
+          ],
+          "WebACLId": {
+            "Fn::GetAtt": [
+              "FreeWebACL",
+              "Arn"
+            ]
+          }
+        }
+      }
+    },
+    "SavedRequest": {
+      "Type": "AWS::CloudFront::Function",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${FunctionNamePrefix}-request"
+        },
+        "AutoPublish": true,
+        "FunctionConfig": {
+          "Runtime": "cloudfront-js-2.0",
+          "Comment": "Reject unauthenticated requests at the edge and restore signed 30-day browser login"
+        },
+        "FunctionCode": {
+          "Fn::Sub": "// Backend CloudFront Function. Credentials resolve from Secrets Manager at deployment.\nvar crypto = require('crypto');\nvar KEY = '{{resolve:secretsmanager:${OriginSecretArn}:SecretString:cookie_signing_key::${OriginSecretVersion}}}';\nvar AUTH = '{{resolve:secretsmanager:${OriginSecretArn}:SecretString:authorization_header::${OriginSecretVersion}}}';\nvar EPOCH = '{{resolve:secretsmanager:${OriginSecretArn}:SecretString:credential_digest::${OriginSecretVersion}}}';\nvar COOKIE = '__Host-nas-saved30';\nvar WINDOW = 30 * 24 * 60 * 60;\n\nfunction equal(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  var different = 0;\n  for (var i = 0; i < a.length; i++) different |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return different === 0;\n}\nfunction signature(host, expiry) {\n  return crypto.createHmac('sha256', KEY).update('nas-saved30|' + host + '|' + EPOCH + '|' + expiry).digest('hex');\n}\nfunction valid(value, host) {\n  if (typeof value !== 'string' || !/^\\d{10}\\.[a-f0-9]{64}$/.test(value)) return false;\n  var expiry = value.slice(0, 10);\n  var now = Math.floor(Date.now() / 1000);\n  if (Number(expiry) <= now || Number(expiry) > now + WINDOW + 60) return false;\n  return equal(value.slice(11), signature(host, expiry));\n}\n\nfunction authorized(value) {\n  if (typeof value !== 'string') return false;\n  var match = /^Basic ([A-Za-z0-9+\\/]+={0,2})$/i.exec(value);\n  if (!match) return false;\n  return equal(crypto.createHash('sha256').update('Basic ' + match[1]).digest('hex'), EPOCH);\n}\nfunction authenticationRequired(request, night) {\n  if (night && night.active) return scheduledMaintenanceResponse(request, night);\n  return {\n    statusCode: 401,\n    statusDescription: 'Unauthorized',\n    headers: {\n      'www-authenticate': { value: 'Basic realm=\"Markdown Reader\", charset=\"UTF-8\"' },\n      'cache-control': { value: 'private, no-store' },\n      'content-type': { value: 'text/plain; charset=utf-8' },\n      'x-content-type-options': { value: 'nosniff' },\n      'strict-transport-security': { value: 'max-age=31536000' },\n      'x-reader-auth-origin': { value: 'cloudfront' }\n    },\n    body: { encoding: 'text', data: 'Authentication required\\n' }\n  };\n}\n\nfunction scheduledNightInfo(nowMs) {\n  var localSeconds = (Math.floor(nowMs / 1000) + 28800) % 86400;\n  var active = localSeconds >= 79200 || localSeconds < 28800;\n  return { active: active, retryAfter: active ? (localSeconds >= 79200 ? 115200 - localSeconds : 28800 - localSeconds) : 0 };\n}\nfunction scheduledMaintenanceResponse(request, night) {\n  var api = request.uri.indexOf('/api/') === 0;\n  var data = api ? JSON.stringify({error:'scheduled_shutdown', message:'Website is offline overnight; service resumes from 08:00 Asia/Shanghai.', retry_after_seconds:night.retryAfter}) : \"<!doctype html><html lang=\\\"zh-CN\\\"><head><meta charset=\\\"utf-8\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width,initial-scale=1\\\"><title>\\u7f51\\u7ad9\\u4f11\\u606f\\u4e2d</title><style>html{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#e2e8f0;font:16px/1.7 system-ui,-apple-system,\\\"Segoe UI\\\",sans-serif}.card{max-width:520px;margin:24px;padding:36px;border:1px solid #334155;border-radius:20px;background:#172033}.label{font-size:13px;letter-spacing:.08em;color:#94a3b8}h1{font-size:30px;line-height:1.3;margin:12px 0}p{color:#cbd5e1}.hours{padding:16px;border-radius:12px;background:#0f172a;color:#7dd3fc}a{display:inline-block;margin-top:8px;padding:10px 18px;border-radius:10px;background:#38bdf8;color:#082f49;text-decoration:none;font-weight:650}.small{font-size:13px;color:#94a3b8}</style></head><body><main class=\\\"card\\\"><div class=\\\"label\\\">MARKDOWN READER \\u00b7 UTC+8</div><h1>\\u7f51\\u7ad9\\u4f11\\u606f\\u4e2d</h1><p>\\u4e3a\\u4e86\\u51cf\\u5c11\\u4e3b\\u673a\\u8d39\\u7528\\uff0c\\u6587\\u6863\\u670d\\u52a1\\u5728\\u591c\\u95f4\\u6682\\u505c\\u8fd0\\u884c\\u3002\\u6587\\u7ae0\\u548c\\u56fe\\u7247\\u4ecd\\u5b89\\u5168\\u4fdd\\u5b58\\u5728\\u78c1\\u76d8\\u4e0a\\u3002</p><div class=\\\"hours\\\">\\u6bcf\\u65e5 22:00\\u2013\\u6b21\\u65e5 08:00 \\u6682\\u505c\\u8bbf\\u95ee<br>08:00 \\u8d77\\u542f\\u52a8\\u4e3b\\u673a\\u5e76\\u6062\\u590d\\u670d\\u52a1</div><p class=\\\"small\\\">\\u65f6\\u533a\\uff1aAsia/Shanghai\\u3002\\u521a\\u5230\\u5f00\\u653e\\u65f6\\u95f4\\u65f6\\uff0c\\u542f\\u52a8\\u53ef\\u80fd\\u9700\\u8981\\u51e0\\u5206\\u949f\\uff0c\\u8bf7\\u7a0d\\u540e\\u5237\\u65b0\\u3002NAS \\u540c\\u6b65\\u4e5f\\u4f1a\\u5728\\u670d\\u52a1\\u6062\\u590d\\u540e\\u7ee7\\u7eed\\u3002</p><a href=\\\"/\\\">\\u5237\\u65b0\\u9875\\u9762</a></main></body></html>\";\n  return { statusCode:503, statusDescription:'Service Unavailable', headers:{\n    'content-type':{value:api ? 'application/json; charset=utf-8' : 'text/html; charset=utf-8'},\n    'cache-control':{value:'private, no-store'},\n    'retry-after':{value:String(night.retryAfter)},\n    'x-reader-maintenance':{value:'scheduled-night'},\n    'x-content-type-options':{value:'nosniff'},\n    'x-frame-options':{value:'DENY'},\n    'referrer-policy':{value:'no-referrer'},\n    'strict-transport-security':{value:'max-age=31536000'},\n    'content-security-policy':{value:\"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'\"}\n  }, body:{encoding:'text',data:data} };\n}\nfunction handler(event) {\n  var request = event.request;\n  var night = scheduledNightInfo(Date.now());\n  var cookies = request.cookies || {};\n  delete request.headers['x-nas-saved-login'];\n  delete request.headers['x-reader-client-ip'];\n  var saved = valid(cookies[COOKIE] && cookies[COOKIE].value, request.headers.host.value);\n  // A valid ticket restores Basic credentials; invalid requests stop at the edge.\n  if (saved) {\n    if (!request.headers.authorization) request.headers.authorization = { value: AUTH };\n    request.headers['x-nas-saved-login'] = { value: 'restored' };\n  }\n  if (!authorized(request.headers.authorization && request.headers.authorization.value)) {\n    return authenticationRequired(request, night);\n  }\n  request.headers.authorization = { value: request.headers.authorization.value.replace(/^basic /i, 'Basic ') };\n  request.headers['x-reader-client-ip'] = { value: event.viewer.ip };\n  // Preserve application cookies while stripping the edge-only ticket.\n  var internal = [COOKIE, '__Host-nas-access', '__Host-nas-refresh', '__Host-nas-remember', '__Host-nas-challenge', '__Host-nas-csrf'];\n  for (var i = 0; i < internal.length; i++) delete cookies[internal[i]];\n  request.cookies = cookies;\n  if (night.active) return scheduledMaintenanceResponse(request, night);\n  return request;\n}\n"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Original login validation, signed remembered cookie and night HTML; emergency-stop logging and metric emission retired after FREE activation. Function name describes reader access; no Cognito user pool is involved.",
+          "must": [
+            "Validate Basic credentials and cookie signatures",
+            "Preserve UTC+8 22:00-08:00 maintenance responses",
+            "Never log credentials or publish rejection counters",
+            "Stamp trusted viewer IP and strip spoofed forwarding markers",
+            "Rename functions with publish and distribution association replacement; retain the distribution ID",
+            "Encode night-page non-ASCII text as JavaScript Unicode escapes so the CloudFormation source round-trips without question marks"
+          ]
+        }
+      }
+    },
+    "SavedResponse": {
+      "Type": "AWS::CloudFront::Function",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${FunctionNamePrefix}-response"
+        },
+        "AutoPublish": true,
+        "FunctionConfig": {
+          "Runtime": "cloudfront-js-2.0",
+          "Comment": "Original NAS login, remembered via signed 30-day cookie"
+        },
+        "FunctionCode": {
+          "Fn::Sub": "// Issue a password-free ticket only after NAS accepts the original Basic login.\nvar crypto = require('crypto');\nvar KEY = '{{resolve:secretsmanager:${OriginSecretArn}:SecretString:cookie_signing_key::${OriginSecretVersion}}}';\nvar EPOCH = '{{resolve:secretsmanager:${OriginSecretArn}:SecretString:credential_digest::${OriginSecretVersion}}}';\nvar COOKIE = '__Host-nas-saved30';\nvar WINDOW = 30 * 24 * 60 * 60;\n\nfunction equal(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  var different = 0;\n  for (var i = 0; i < a.length; i++) different |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return different === 0;\n}\nfunction handler(event) {\n  var request = event.request;\n  var response = event.response;\n  var restored = request.headers['x-nas-saved-login'];\n  var auth = request.headers.authorization;\n  if ((!restored || restored.value !== 'restored') && auth &&\n      (request.method === 'GET' || request.method === 'HEAD') &&\n      request.uri.indexOf('/api/') !== 0 && response.statusCode >= 200 && response.statusCode < 400 &&\n      equal(crypto.createHash('sha256').update(auth.value).digest('hex'), EPOCH)) {\n    var expiry = String(Math.floor(Date.now() / 1000) + WINDOW);\n    var signed = crypto.createHmac('sha256', KEY).update('nas-saved30|' + request.headers.host.value + '|' + EPOCH + '|' + expiry).digest('hex');\n    response.cookies = response.cookies || {};\n    response.cookies[COOKIE] = { value: expiry + '.' + signed, attributes: 'Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax' };\n  }\n  response.headers['cache-control'] = { value: 'private, no-store' };\n  return response;\n}\n"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Small backend cookie handling; retain original NAS pages and login prompt Function name describes reader access; no Cognito user pool is involved.",
+          "must": [
+            "Real HMAC verification, constant-time comparison",
+            "Secrets are dynamic references, not plaintext template parameters",
+            "No document body inspection or logging",
+            "Rename functions with publish and distribution association replacement; retain the distribution ID"
+          ]
+        }
+      }
+    },
+    "FreeWebACL": {
+      "Type": "AWS::WAFv2::WebACL",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "One Free-supported per-viewer-IP rate rule; no paid managed/bot groups and no access logs. Application login, body limits, concurrency limits and API write token remain.",
+          "must": [
+            "CLOUDFRONT scope in us-east-1",
+            "Bind this ACL and existing distribution to FREE subscription",
+            "No log delivery or paid bot/fraud groups",
+            "Keep login and write-token enforcement",
+            "Retain the ACL ARN bound to the active FREE subscription; its API forbids removing the required ACL"
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-free"
+        },
+        "Description": "Baseline WAF for the personal CloudFront Free website",
+        "Scope": "CLOUDFRONT",
+        "DefaultAction": {
+          "Allow": {}
+        },
+        "VisibilityConfig": {
+          "SampledRequestsEnabled": false,
+          "CloudWatchMetricsEnabled": true,
+          "MetricName": "nas-free"
+        },
+        "Rules": [
+          {
+            "Name": "PerIpRequestLimit",
+            "Priority": 0,
+            "Action": {
+              "Block": {}
+            },
+            "Statement": {
+              "RateBasedStatement": {
+                "Limit": 1000,
+                "EvaluationWindowSec": 300,
+                "AggregateKeyType": "IP"
+              }
+            },
+            "VisibilityConfig": {
+              "SampledRequestsEnabled": false,
+              "CloudWatchMetricsEnabled": true,
+              "MetricName": "nas-free-ip-limit"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "SiteUrl": {
+      "Value": {
+        "Fn::Sub": "https://${Distribution.DomainName}"
+      }
+    },
+    "DistributionId": {
+      "Value": {
+        "Ref": "Distribution"
+      }
+    },
+    "DistributionArn": {
+      "Value": {
+        "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+      }
+    },
+    "FreeWebACLArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "FreeWebACL",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

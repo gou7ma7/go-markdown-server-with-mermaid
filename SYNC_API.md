@@ -1,8 +1,8 @@
 # Sync protocol v1
 
 This is the interface contract for the independent AWS service and its existing
-CloudFront/Cognito machine-auth proxy. The easiest compatible AWS implementation
-is this same image with `SYNC_ROLE=aws` and its own persistent content mount.
+HTTPS machine-auth proxy. The simplest compatible replica
+is this application with `SYNC_ROLE=aws` and its own persistent content mount.
 
 ## Authentication and transport
 
@@ -15,8 +15,8 @@ requires valid HTTPS certificates.
 
 Manifests and JSON commands are capped at 2 MiB on ingestion; the client accepts
 responses up to 4 MiB. Files are capped at 20 MiB. Blob chunks are at most 1 MiB,
-so the existing Lambda/API Gateway proxy need not pass a whole 20 MiB picture in
-one request. A future large collection may require manifest pagination; this
+to bound each transfer and make interrupted uploads resumable. The transport
+ceiling does not change the smaller browser-upload limits. A future large collection may require manifest pagination; this
 version targets small personal Markdown collections.
 
 ## File metadata

@@ -1,0 +1,16 @@
+rule narrow_hours_role {
+ Resources.HoursRole.Properties.Policies[0].PolicyDocument.Statement[0].Action == ["ec2:StartInstances", "ec2:StopInstances"]
+ Resources.HoursRole.Properties.Policies[0].PolicyDocument.Statement[0].Resource.'Fn::Sub' == "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}"
+ Resources.HoursRole.Properties.AssumeRolePolicyDocument.Statement[0].Condition.StringEquals.'aws:SourceAccount'.Ref == "AWS::AccountId"
+ Resources.FailedEvents.Properties.SqsManagedSseEnabled == true
+}
+rule exact_operating_hours {
+ Resources.NightStop.Properties.ScheduleExpression == "cron(0 22 * * ? *)"
+ Resources.MorningStart.Properties.ScheduleExpression == "cron(0 8 * * ? *)"
+ Resources.NightStop.Properties.ScheduleExpressionTimezone == "Asia/Shanghai"
+ Resources.MorningStart.Properties.ScheduleExpressionTimezone == "Asia/Shanghai"
+ Resources.NightStop.Properties.FlexibleTimeWindow.Mode == "OFF"
+ Resources.MorningStart.Properties.FlexibleTimeWindow.Mode == "OFF"
+ Resources.NightStop.Properties.Target.RetryPolicy.MaximumEventAgeInSeconds == 900
+ Resources.MorningStart.Properties.Target.RetryPolicy.MaximumEventAgeInSeconds == 900
+}

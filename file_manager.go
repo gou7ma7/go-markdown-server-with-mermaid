@@ -32,8 +32,9 @@ const managerScriptPath = "/assets/file-manager-v2.js"
 const managerCookie = "md_management_session"
 const csrfCookie = "md_management_csrf"
 const maxUploadFile = 20 << 20
-const maxTextFile = 5 << 20
-const maxUploadRequest = 64 << 20
+const maxTextFile = 2 << 20
+const maxUIImageFile = 512 << 10
+const maxUploadRequest = 3 << 20
 
 //go:embed web/file-manager.css
 var managerStyle []byte
@@ -719,6 +720,10 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var uploads []stagedUpload
+	maxFiles := 32
+	if os.Getenv("SINGLE_FILE_UPLOAD") == "1" {
+		maxFiles = 1
+	}
 	fields := make(map[string]string)
 	targetDir := ""
 	defer func() {
@@ -732,7 +737,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			http.Error(w, "上传失败或文件总大小超过 64 MB", 400)
+			http.Error(w, "上传失败或请求超过 3 MB", 400)
 			return
 		}
 		if part.FileName() == "" {
@@ -758,8 +763,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		name := part.FileName()
-		if strings.ContainsAny(name, "/\\") || !supportedFile(name) || len(uploads) >= 32 {
-			http.Error(w, "文件类型不支持，或超过每次 32 个文件", 400)
+		if strings.ContainsAny(name, "/\\") || !supportedFile(name) || len(uploads) >= maxFiles {
+			http.Error(w, "请选择一个支持类型的文件", 400)
 			return
 		}
 		if _, err := s.resolveContentPath(path.Join(fields["directory"], name), false); err != nil {
@@ -773,12 +778,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if kind := imageType(name); kind != "" {
+			if len(data) > maxUIImageFile {
+				http.Error(w, "图片请压缩至 512 KB 以内", 400)
+				return
+			}
 			if http.DetectContentType(data) != kind {
 				http.Error(w, "图片内容与文件格式不符", 400)
 				return
 			}
 		} else if len(data) > maxTextFile || !utf8.Valid(data) || bytes.ContainsRune(data, 0) {
-			http.Error(w, "文本文件请使用 UTF-8 编码，且不超过 5 MB", 400)
+			http.Error(w, "文本文件请使用 UTF-8 编码，且不超过 2 MB", 400)
 			return
 		}
 		f, err := os.CreateTemp(targetDir, ".upload-*")

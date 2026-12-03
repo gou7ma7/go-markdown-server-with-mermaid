@@ -37,3 +37,7 @@ secrets/
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Deployment secrets are staged outside this repository.
+deploy/aws/origin-key
+.origin-key*

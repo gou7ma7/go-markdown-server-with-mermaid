@@ -1,0 +1,580 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Personal Markdown service: encrypted root content, CloudFront-only IPv6 origin, no public IPv4/NAT/backups, IAM private management.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@3"
+    },
+    "com.aws.cloudformation.Context": {
+      "why": "Migrate fnOS Markdown serving to AWS while preserving the CloudFront URL and HTTP synchronization.",
+      "must": [
+        "One process owns the content JSON state.",
+        "Do not recreate CloudFront E2FAG7B9XPSI6X.",
+        "No snapshots or backup schedule.",
+        "No document storage in S3."
+      ]
+    }
+  },
+  "Parameters": {
+    "AmiId": {
+      "Type": "AWS::EC2::Image::Id",
+      "Default": "ami-07b0c9c3f26b50c7f",
+      "Description": "Verified Amazon Linux 2023 arm64 AMI in Mumbai."
+    },
+    "AvailabilityZone": {
+      "Type": "AWS::EC2::AvailabilityZone::Name",
+      "Default": "ap-south-1a",
+      "AllowedValues": [
+        "ap-south-1a",
+        "ap-south-1b",
+        "ap-south-1c"
+      ]
+    },
+    "InstanceType": {
+      "Type": "String",
+      "Default": "t4g.nano",
+      "AllowedValues": [
+        "t4g.nano"
+      ]
+    },
+    "RootGiB": {
+      "Type": "Number",
+      "Default": 8,
+      "AllowedValues": [
+        8
+      ]
+    },
+    "PackagePrefixListId": {
+      "Type": "String",
+      "Default": "pl-78a54011",
+      "Description": "Verified Mumbai S3 gateway prefix list for OS packages only."
+    },
+    "CloudFrontIpv6PrefixListId": {
+      "Type": "String",
+      "Default": "pl-029b73ad1ccf6fe97",
+      "Description": "AWS-managed CloudFront IPv6 origin-facing prefix list in the application region."
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Dedicated network for the personal document service.",
+          "must": "No public IPv4 addresses or NAT gateway."
+        }
+      },
+      "Properties": {
+        "CidrBlock": "10.90.0.0/24",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-vpc"
+            }
+          }
+        ]
+      }
+    },
+    "VpcIpv6": {
+      "Type": "AWS::EC2::VPCCidrBlock",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "IPv6 enables package updates without a billed public IPv4 or NAT.",
+          "must": "Only outbound internet access is enabled."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AmazonProvidedIpv6CidrBlock": true
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "CloudFront VPC origins require an attached internet gateway.",
+          "must": "Do not add an IPv4 default route."
+        }
+      },
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          }
+        ]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach the gateway required by CloudFront.",
+          "must": "The instance remains private."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "InternetGateway"
+        }
+      }
+    },
+    "Subnet": {
+      "Type": "AWS::EC2::Subnet",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "One subnet is sufficient for this single-process low-traffic application.",
+          "must": "Do not assign public IPv4 addresses."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "AvailabilityZone": {
+          "Ref": "AvailabilityZone"
+        },
+        "CidrBlock": "10.90.0.0/24",
+        "Ipv6CidrBlock": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::Cidr": [
+                {
+                  "Fn::Select": [
+                    0,
+                    {
+                      "Fn::GetAtt": [
+                        "Vpc",
+                        "Ipv6CidrBlocks"
+                      ]
+                    }
+                  ]
+                },
+                1,
+                64
+              ]
+            }
+          ]
+        },
+        "AssignIpv6AddressOnCreation": true,
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-private"
+            }
+          }
+        ]
+      },
+      "DependsOn": "VpcIpv6"
+    },
+    "RouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Route only outbound IPv6 and the package download gateway.",
+          "must": "No IPv4 internet default route."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          }
+        ]
+      }
+    },
+    "SubnetRoute": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bind the private routing policy to the application subnet.",
+          "must": "Keep the subnet private."
+        }
+      },
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "RouteTableId": {
+          "Ref": "RouteTable"
+        }
+      }
+    },
+    "Ipv6Route": {
+      "Type": "AWS::EC2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "CloudFront Free requires a public custom origin; IPv6 avoids public IPv4 charges. Security group restricts origin access.",
+          "must": [
+            "No IPv4 internet default route",
+            "Keep private management access"
+          ]
+        }
+      },
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "RouteTable"
+        },
+        "DestinationIpv6CidrBlock": "::/0",
+        "GatewayId": {
+          "Ref": "InternetGateway"
+        }
+      },
+      "DependsOn": "GatewayAttachment"
+    },
+    "PackageEndpoint": {
+      "Type": "AWS::EC2::VPCEndpoint",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Free gateway endpoint permits Amazon Linux package downloads; it is not document storage.",
+          "must": "No application S3 bucket or document synchronization."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "VpcEndpointType": "Gateway",
+        "ServiceName": {
+          "Fn::Sub": "com.amazonaws.${AWS::Region}.s3"
+        },
+        "RouteTableIds": [
+          {
+            "Ref": "RouteTable"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": "*",
+              "Action": "s3:GetObject",
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::al2023-repos-${AWS::Region}-*/*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::amazonlinux-${AWS::Region}/*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "ConnectSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Identity-aware management access without public SSH.",
+          "must": "Use this group only on the instance-connect endpoint."
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "Private instance management endpoint",
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "CidrIp": "127.0.0.1/32"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          }
+        ]
+      }
+    },
+    "ReaderSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Only AWS-managed CloudFront IPv6 origin sources and the owned IAM management endpoint can connect.",
+          "must": [
+            "No public IPv4",
+            "No internet-wide ingress",
+            "Dedicated owned instance only"
+          ]
+        }
+      },
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "GroupDescription": "Only CloudFront origin and private management access",
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "SourcePrefixListId": {
+              "Ref": "CloudFrontIpv6PrefixListId"
+            }
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 22,
+            "ToPort": 22,
+            "SourceSecurityGroupId": {
+              "Ref": "ConnectSecurityGroup"
+            }
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "DestinationPrefixListId": {
+              "Ref": "PackagePrefixListId"
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          }
+        ]
+      }
+    },
+    "ConnectToReader": {
+      "Type": "AWS::EC2::SecurityGroupEgress",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Allow the management endpoint to reach this instance only.",
+          "must": "No unrestricted management egress."
+        }
+      },
+      "Properties": {
+        "GroupId": {
+          "Ref": "ConnectSecurityGroup"
+        },
+        "IpProtocol": "tcp",
+        "FromPort": 22,
+        "ToPort": 22,
+        "DestinationSecurityGroupId": {
+          "Ref": "ReaderSecurityGroup"
+        }
+      }
+    },
+    "ConnectEndpoint": {
+      "Type": "AWS::EC2::InstanceConnectEndpoint",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Secure TCP management tunnel avoids public IPv4 and private endpoint hourly charges.",
+          "must": "Management is authorized by IAM; no public SSH key pair is created."
+        }
+      },
+      "Properties": {
+        "SubnetId": {
+          "Ref": "Subnet"
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "ConnectSecurityGroup"
+          }
+        ],
+        "PreserveClientIp": false,
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          }
+        ]
+      }
+    },
+    "Reader": {
+      "Type": "AWS::EC2::Instance",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "One Go process with all documents and replica identity on the existing encrypted root disk; preserve this instance and root volume.",
+          "must": [
+            "IMDSv2",
+            "No public IPv4",
+            "Standard CPU credits",
+            "Application runs as an unprivileged user"
+          ]
+        }
+      },
+      "Properties": {
+        "ImageId": {
+          "Ref": "AmiId"
+        },
+        "InstanceType": {
+          "Ref": "InstanceType"
+        },
+        "AvailabilityZone": {
+          "Ref": "AvailabilityZone"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "SubnetId": {
+              "Ref": "Subnet"
+            },
+            "GroupSet": [
+              {
+                "Ref": "ReaderSecurityGroup"
+              }
+            ],
+            "AssociatePublicIpAddress": false,
+            "Ipv6AddressCount": 1
+          }
+        ],
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpEndpoint": "enabled",
+          "HttpPutResponseHopLimit": 1
+        },
+        "Monitoring": false,
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": {
+                "Ref": "RootGiB"
+              },
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": "#!/bin/bash\nset -euo pipefail\nexec > /var/log/nas-bootstrap.log 2>&1\nsystemctl enable --now sshd\nmkdir -p /srv/nas-content /etc/nas-reader /opt/nas-reader\nid nas-reader >/dev/null 2>&1 || useradd --system --uid 1001 --home-dir /nonexistent --shell /sbin/nologin nas-reader\nchown nas-reader:nas-reader /srv/nas-content\nchmod 0750 /srv/nas-content\nchown root:nas-reader /etc/nas-reader\nchmod 0750 /etc/nas-reader\nmkdir -p /etc/systemd/journald.conf.d\ncat > /etc/systemd/journald.conf.d/nas-reader-size.conf <<'EOF'\n[Journal]\nSystemMaxUse=10M\nRuntimeMaxUse=5M\nMaxRetentionSec=3day\nEOF\nif [ ! -f /swapfile ]; then\n  dd if=/dev/zero of=/swapfile bs=1M count=512 status=none\n  chmod 0600 /swapfile\n  mkswap /swapfile\nfi\ngrep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab\nswapon -a\necho 'Root-disk NAS host bootstrap completed'\n"
+        },
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "ManagedBy",
+            "Value": "Codex"
+          },
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-reader"
+            }
+          }
+        ]
+      },
+      "DependsOn": [
+        "Ipv6Route",
+        "PackageEndpoint",
+        "GatewayAttachment"
+      ]
+    }
+  },
+  "Outputs": {
+    "InstanceId": {
+      "Value": {
+        "Ref": "Reader"
+      },
+      "Description": "Owned private application instance."
+    },
+    "PrivateIp": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Reader",
+          "PrivateIp"
+        ]
+      },
+      "Description": "Private IPv4 for the management tunnel."
+    },
+    "PrivateDns": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Reader",
+          "PrivateDnsName"
+        ]
+      },
+      "Description": "Private host name for administrator management, not the public CloudFront origin."
+    },
+    "VpcId": {
+      "Value": {
+        "Ref": "Vpc"
+      },
+      "Description": "Dedicated private network."
+    },
+    "ReaderSecurityGroupId": {
+      "Value": {
+        "Ref": "ReaderSecurityGroup"
+      },
+      "Description": "CloudFront-only ingress group."
+    },
+    "ConnectEndpointId": {
+      "Value": {
+        "Ref": "ConnectEndpoint"
+      },
+      "Description": "IAM-authenticated private management endpoint."
+    },
+    "ContentPath": {
+      "Value": "/srv/nas-content",
+      "Description": "Documents, images, trash and complete synchronization identity on the encrypted root disk."
+    }
+  }
+}

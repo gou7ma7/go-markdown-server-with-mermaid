@@ -1,0 +1,259 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Daily operating hours for the owned Markdown EC2 instance; persistent content stays on EBS.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation@3"
+    }
+  },
+  "Parameters": {
+    "InstanceId": {
+      "Type": "String",
+      "Default": "i-07cfaf97f721c7482",
+      "AllowedPattern": "i-[a-f0-9]+"
+    }
+  },
+  "Resources": {
+    "HoursGroup": {
+      "Type": "AWS::Scheduler::ScheduleGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Keep the two operating-hour schedules in an isolated group",
+          "must": []
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}"
+        },
+        "Tags": [
+          {
+            "Key": "Workload",
+            "Value": "nas-reader"
+          },
+          {
+            "Key": "Purpose",
+            "Value": "operating-hours"
+          }
+        ]
+      }
+    },
+    "FailedEvents": {
+      "Type": "AWS::SQS::Queue",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Retain failed API deliveries for manual diagnosis",
+          "must": [
+            "Do not store credentials or document bodies"
+          ]
+        }
+      },
+      "Properties": {
+        "SqsManagedSseEnabled": true,
+        "MessageRetentionPeriod": 604800
+      }
+    },
+    "HoursRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Allow this schedule group to start and stop only the owned instance",
+          "must": [
+            "No terminate, IAM, secret or volume-delete permission"
+          ]
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "ArnEquals": {
+                  "aws:SourceArn": {
+                    "Fn::GetAtt": [
+                      "HoursGroup",
+                      "Arn"
+                    ]
+                  }
+                },
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "owned-instance-operating-hours",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ec2:StartInstances",
+                    "ec2:StopInstances"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "FailedEvents",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "NightStop": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Apply the user's UTC+8 operating hours using a direct AWS API target",
+          "must": [
+            "Preserve the instance and EBS contents",
+            "Do not re-enable a distribution disabled by the emergency cost guard"
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-stopInstances"
+        },
+        "GroupName": {
+          "Ref": "HoursGroup"
+        },
+        "Description": "stopInstances for the owned Markdown instance",
+        "ScheduleExpression": "cron(0 22 * * ? *)",
+        "ScheduleExpressionTimezone": "Asia/Shanghai",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "State": "ENABLED",
+        "Target": {
+          "Arn": "arn:aws:scheduler:::aws-sdk:ec2:stopInstances",
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "HoursRole",
+              "Arn"
+            ]
+          },
+          "Input": {
+            "Fn::Sub": "{\"InstanceIds\":[\"${InstanceId}\"]}"
+          },
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 900,
+            "MaximumRetryAttempts": 2
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "FailedEvents",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "MorningStart": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Apply the user's UTC+8 operating hours using a direct AWS API target",
+          "must": [
+            "Preserve the instance and EBS contents",
+            "Do not re-enable a distribution disabled by the emergency cost guard"
+          ]
+        }
+      },
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-startInstances"
+        },
+        "GroupName": {
+          "Ref": "HoursGroup"
+        },
+        "Description": "startInstances for the owned Markdown instance",
+        "ScheduleExpression": "cron(0 8 * * ? *)",
+        "ScheduleExpressionTimezone": "Asia/Shanghai",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "State": "ENABLED",
+        "Target": {
+          "Arn": "arn:aws:scheduler:::aws-sdk:ec2:startInstances",
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "HoursRole",
+              "Arn"
+            ]
+          },
+          "Input": {
+            "Fn::Sub": "{\"InstanceIds\":[\"${InstanceId}\"]}"
+          },
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 900,
+            "MaximumRetryAttempts": 2
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "FailedEvents",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ScheduleGroup": {
+      "Value": {
+        "Ref": "HoursGroup"
+      }
+    },
+    "RoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "HoursRole",
+          "Arn"
+        ]
+      }
+    },
+    "StopSchedule": {
+      "Value": {
+        "Ref": "NightStop"
+      }
+    },
+    "StartSchedule": {
+      "Value": {
+        "Ref": "MorningStart"
+      }
+    },
+    "FailureQueue": {
+      "Value": {
+        "Ref": "FailedEvents"
+      }
+    }
+  }
+}

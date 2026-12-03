@@ -1,9 +1,10 @@
 # NAS / AWS document synchronization
 
-Both sites run this repository's Docker image. The NAS role actively calls the
-AWS role over HTTPS. The AWS role has its own persistent document mount and does
-not fetch files from a home network. This repository does not create CloudFront,
-Cognito, Lambda, or other AWS resources.
+NAS and the cloud replica use compatible builds of this application. The NAS
+actively calls the independent replica over HTTPS; the replica does not fetch
+files from the home network. AWS deployment configuration and protection code
+are isolated under `deploy/aws/`; the synchronization protocol stays in the
+application.
 
 ## Reading and managing documents
 
@@ -39,9 +40,10 @@ raw-file routes:
 - `.trash/`: existing document-service trash, including version associations.
 
 Keep these directories on persistent storage and back them up with documents.
-They contain no authentication values. The snapshot cache and operation history
-are intentionally retained in this first version; trash cleanup does not remove
-recovery metadata. State writes use a temporary file, fsync and atomic rename.
+They contain no authentication values. Successful acknowledged cleanup can collect snapshots older than seven days
+only when they are unreferenced by live files and peer/backup baselines, and
+there is no unfinished work, trash, conflict or incoming upload. Tombstones and
+idempotency receipts remain; trash cleanup must not erase recovery metadata. State writes use a temporary file, fsync and atomic rename.
 
 Initialize NAS and AWS independently. When copying existing articles to AWS,
 copy article/resource files and `style.css`, **not NAS node metadata**. The initial
@@ -111,21 +113,21 @@ Interrupted jobs persist each operation and resume unfinished work. An optional
 `X-Operation-ID` on legacy PUT/append makes their retries idempotent, including
 across process restart. Reuse that ID only for the exact same request body.
 
-## Cognito / proxy compatibility
+## Proxy and machine authentication
 
-Browser sessions continue through the existing CloudFront/Cognito login layer.
-The machine client does not use a browser session or AWS CLI SSO. The login/proxy
-layer must support a machine-authenticated path for **all** `/api/v1/sync/*` routes
-and the existing `/api/v1/documents/*` writes, forwarding method, body, query,
-`Authorization: Basic ...` and `X-API-Write-Token` without redirecting to login.
-Basic authentication remains the responsibility of the existing outer proxy;
-the Go service validates the API token. Keep the service's incoming origin
-restricted to the intended authenticated proxy/network.
+The NAS client does not use browser cookies or AWS CLI SSO. The front proxy must
+forward methods, bodies, query strings, Basic authentication and the API write
+token for `/api/v1/sync/*` and `/api/v1/documents/*`, without login redirects or
+response caching. The current deployment adds a separate origin identity header
+automatically; it is not a credential that the NAS needs to obtain or send.
 
-See [SYNC_API.md](SYNC_API.md) for the exact protocol to give the AWS agent. If the
-current Lambda only understands PUT/append, that agent must expand its machine
-route coverage and point it at an independent `SYNC_ROLE=aws` backend. Keeping the
-fixed CloudFront URL does not itself require changing NAS or browser login code.
+Use an online synchronization time for a scheduled replica. The current service
+is available 08:00-22:00 in Asia/Shanghai; 21:30 is the recommended NAS schedule.
+A scheduled-shutdown 503 is an unavailable peer, never an empty manifest or a
+delete instruction. The basic scheduler retries failures every five minutes;
+NAS-side integration should defer a scheduled-shutdown retry until the next
+online window, respecting Retry-After. See `deploy/aws/NAS-HANDOFF.md` for the
+NAS agent's integration and acceptance tasks.
 
 ## Validation
 

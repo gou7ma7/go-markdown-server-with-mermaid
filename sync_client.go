@@ -602,7 +602,9 @@ func (s *Server) finishSyncJob(status, message string, batch *syncBatch) {
 	if status == "complete" {
 		s.fileSync.LastSuccess = job.Finished
 	}
-	_ = s.saveSyncLocked()
+	if err := s.saveSyncLocked(); err == nil && status == "complete" {
+		s.pruneSyncBlobsLocked(time.Now().Add(-7 * 24 * time.Hour))
+	}
 }
 func (s *Server) runSyncSchedule() {
 	ticker := time.NewTicker(20 * time.Second)
