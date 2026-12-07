@@ -248,6 +248,28 @@ has jump-to-content, refresh and upload, and each item has delete-to-trash.
 Standalone images have shareable reading pages; `/raw/{path}` serves image bytes.
 Management pages provide upload, folder creation, trash/restore and sync settings.
 
+### Trusted LAN management
+
+Browser management requires the configured account by default. For a standalone
+NAS LAN deployment, set `MANAGEMENT_TRUSTED_NETWORKS` to a comma-separated list of
+private or loopback CIDRs, for example
+`192.168.31.0/24,127.0.0.0/8,::1/128`. Matching clients can upload, delete, restore,
+refresh and manage synchronization without signing in. CSRF and same-origin
+checks still apply. Keep this setting empty on public/AWS deployments.
+
+The policy checks the direct TCP peer, never `X-Forwarded-For` or `Forwarded`.
+Use the NAS's private IP URL (or localhost); foreign/public Host names do not
+receive the exemption, preventing browser DNS rebinding into management actions.
+Do not trust a public-facing reverse proxy through this setting. If local host
+requests arrive through Docker's bridge gateway, its exact private `/32` may be
+added for that standalone NAS. Nonmatching clients retain the existing account
+requirement; without configured accounts, their management requests stay disabled.
+Invalid or public CIDRs are rejected at startup.
+
+This option does not exempt `/api/v1/documents/` or `/api/v1/sync/` from the API
+write token, does not change outgoing Basic/token machine authentication, and
+does not bypass the deployment HTTP Basic or CloudFront origin guard.
+
 As in the upstream project, an unknown Markdown route falls back to
 `content/index.md` when that file exists.
 

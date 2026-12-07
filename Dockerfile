@@ -11,13 +11,14 @@ RUN apk add --no-cache git ca-certificates
 COPY go.mod go.sum ./
 
 # Download dependencies
-RUN go mod download
+ARG GOPROXY=https://proxy.golang.org,direct
+RUN GOPROXY="$GOPROXY" go mod download
 
 # Copy source code
 COPY . .
 
 # Build the application with static linking
-RUN go test ./... && CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags '-extldflags "-static"' -o main .
+RUN go test ./... && CGO_ENABLED=0 GOOS=linux go build -tags timetzdata -a -installsuffix cgo -ldflags '-extldflags "-static"' -o main .
 
 # Runtime stage - using scratch for minimal image
 FROM scratch

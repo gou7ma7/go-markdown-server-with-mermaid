@@ -106,6 +106,9 @@ func randomID() (string, error) {
 }
 
 func (s *Server) managementAuthenticated(w http.ResponseWriter, r *http.Request) bool {
+	if s.managementNetworks.allows(r) {
+		return true
+	}
 	if len(s.managementUsers) == 0 {
 		return false
 	}
@@ -499,7 +502,7 @@ func (s *Server) handleRawFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleManagement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if len(s.managementUsers) == 0 {
+	if len(s.managementUsers) == 0 && !s.managementNetworks.allows(r) {
 		http.Error(w, "Management login is not configured", 503)
 		return
 	}

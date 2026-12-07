@@ -146,6 +146,7 @@ type Server struct {
 	diagnosticMu          sync.Mutex
 	diagnosticReports     []storedDiagnosticReport
 	managementUsers       map[string]string
+	managementNetworks    managementNetworkPolicy
 	managementSessions    map[string]managementSession
 	managementMu          sync.Mutex
 	fileSync              *syncLedger
@@ -649,7 +650,7 @@ func validateDocumentFileName(fileName string) error {
 }
 
 func (s *Server) authorizeWriteAPI(r *http.Request) bool {
-	// The public Caddy layer uses Authorization for HTTP Basic Auth. The write
+	// An upstream login layer may use Authorization for HTTP Basic Auth. The write
 	// token therefore uses its own header when the request passes through that
 	// layer. Bearer remains accepted for direct/internal use.
 	providedToken := r.Header.Get("X-API-Write-Token")
@@ -1572,6 +1573,9 @@ func main() {
 	server := NewServerWithWriteToken(contentDir, port, enableSecurityHeaders, os.Getenv("API_WRITE_TOKEN"))
 	if err := server.loadManagementUsers(os.Getenv("MANAGEMENT_ACCOUNTS_FILE")); err != nil {
 		log.Fatal("Could not load management login configuration")
+	}
+	if err := server.configureManagementNetworks(os.Getenv("MANAGEMENT_TRUSTED_NETWORKS")); err != nil {
+		log.Fatal("Could not load trusted management networks")
 	}
 
 	// Seed only a new volume. An existing empty replica can mean deliberate deletions.
