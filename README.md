@@ -280,6 +280,11 @@ reader injection probe. Userscript metadata supplies names, versions, website
 rules and grants. Maintain files through the existing NAS file manager. The
 reading toolbar and `/__diag/` link to the library; article title styling stays
 unchanged. The library does not execute stored script bodies.
+The compact table at the top links directly to each script's details, installation
+and test page; each detail card links back to the table. Search/category filters
+apply to both views so small-screen users need fewer page turns.
+An initially collapsed recommendations panel links only to author descriptions;
+it does not fetch, install or add candidate scripts to the catalog.
 
 Install links end in `.user.js` so Via can offer its native install confirmation.
 If a Via version displays source instead, the same URL can be imported through

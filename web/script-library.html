@@ -12,6 +12,24 @@
 <div class="page container" data-test-script="{{if .Test}}{{.Selected.ID}}{{end}}" data-can-report="{{.CanReport}}">
   <nav class="library-nav" aria-label="脚本库导航"><a href="/">Home</a><a href="/__scripts/">脚本库</a><a href="/__diag/?role=reader_via" id="diagnostic-link">设备检测</a><a href="#test-history">测试记录</a></nav>
   <h1>{{if .Test}}{{.Selected.Name}} · 测试{{else}}我的脚本库{{end}}</h1>
+  {{if not .Test}}
+  <section id="script-overview" aria-label="脚本总表">
+    <table class="script-overview"><colgroup><col><col class="overview-action"><col class="overview-action"></colgroup><thead><tr><th scope="col">脚本总表</th><th scope="col">安装</th><th scope="col">测试</th></tr></thead><tbody>
+      {{range .Scripts}}<tr data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}"><td><a href="#script-{{.ID}}">{{.Name}}</a></td><td><a href="{{.SourceURL}}" data-install="{{.ID}}" aria-label="安装 {{.Name}}">安装</a></td><td><a href="{{.TestURL}}" aria-label="测试 {{.Name}}">测试</a></td></tr>{{end}}
+    </tbody></table>
+  </section>
+  <details id="script-recommendations" class="script-recommendations"><summary>待选推荐（仅介绍，未加入安装库）</summary>
+    <p>以下按电纸书用途整理，尚未在你的 Via 上验证。链接只打开作者介绍，本服务不会下载或安装它们。</p>
+    <ul>
+      <li><a href="https://github.com/hoothin/UserScripts/tree/master/Pagetual">东方永页机（Pagetual）</a>：自动拼接下一页，适合分页文章。建议先只在常读网站启用，并限制连续加载页数；需要验证 Via 的 GM 接口。</li>
+      <li><a href="https://immersivetranslate.com/zh-Hans/docs/installation/">沉浸式翻译（油猴版）</a>：英文文章双语对照。官方提供脚本版，建议按需翻译；翻译需要联网，段落增加也会增加翻页次数。</li>
+      <li><a href="https://greasyfork.org/zh-CN/scripts/565972">eInk 阅读优化脚本</a>：取消平滑滚动、点击翻页和正文提取。功能与现有切白边脚本重叠，应择一测试，避免两套翻页同时响应；作者的“无残影”介绍不等于能控制硬件刷新。</li>
+      <li><a href="https://greasyfork.org/zh-CN/scripts/377230">通用阅读器</a>：统一正文排版，提供无动画翻页。作者说明已基本停止维护，作为备用参考。</li>
+    </ul>
+    <p>我的优先建议：先保留现有切白边和位置记忆，再按需要试东方永页机或英文翻译。后续可补充轻量的黑白配色、禁用动效和按需目录；不必再叠加一套全局翻页脚本。</p>
+    <p>CSDNGreener 的作者兼容性说明排除了 Android/iOS，所以不列为 Via 首选。网页广告优先使用 Via 自带的规则订阅。</p>
+  </details>
+  {{end}}
   <p class="intro">选择脚本 → 在 Via 中确认安装 → 返回测试 → 保存结果。安装按钮打开标准 .user.js 链接，安装确认由浏览器处理。</p>
   <section class="device-settings" aria-label="当前设备">
     <label>设备名称<input id="device-name" maxlength="80" placeholder="例如：我的电纸书"></label>
@@ -23,12 +41,12 @@
   {{if not .Test}}
   <section class="library-filter"><label>筛选<select id="category-filter"><option value="">全部</option><option>阅读</option><option>导航</option><option>链接</option><option>调试</option></select></label><label>查找<input id="script-search" type="search" placeholder="名称或用途"></label></section>
   <section id="script-list" aria-label="脚本列表">
-    {{range .Scripts}}<article class="script-item" data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}">
+    {{range .Scripts}}<article id="script-{{.ID}}" class="script-item" data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}">
       <div class="script-heading"><h2>{{.Name}}</h2><span>{{.Category}}</span></div>
       <p>{{.Description}}</p>
       <p class="metadata">版本 {{.Version}}{{if .Updated}} · 更新 {{.Updated}}{{end}} · {{.Bytes}} 字节</p>
       {{if .Grants}}<p class="compatibility">使用 GM 扩展接口，需要在当前 Via 上验证。</p>{{end}}
-      <div class="actions"><a class="action primary" href="{{.SourceURL}}" data-install="{{.ID}}">安装</a><a class="action" href="{{.TestURL}}">测试</a></div>
+      <div class="actions"><a class="action primary" href="{{.SourceURL}}" data-install="{{.ID}}">安装</a><a class="action" href="{{.TestURL}}">测试</a><a class="action" href="#script-overview">返回总表</a></div>
       <details><summary>详情与安装链接</summary><p>文件：{{.Filename}}{{if .Author}} · 作者：{{.Author}}{{end}}</p><p>适用规则：{{range .Rules}}<code>{{.}}</code> {{else}}未声明，请在安装确认框中检查{{end}}</p>{{if .Grants}}<p>接口：{{range .Grants}}<code>{{.}}</code> {{end}}</p>{{end}}<p>再次安装前可查看版本和更新日期；本页无法读取浏览器中的全部已安装脚本。</p><input class="source-link" readonly data-source="{{.SourceURL}}" aria-label="脚本安装链接"><a href="{{.SourceURL}}">查看脚本源文件</a></details>
     </article>{{end}}
   </section>

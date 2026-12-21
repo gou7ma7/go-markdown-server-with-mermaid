@@ -43,7 +43,7 @@
   function filter() {
     var category = byID('category-filter').value;
     var query = byID('script-search').value.toLowerCase();
-    var items = document.querySelectorAll('.script-item');
+    var items = document.querySelectorAll('.script-item, .script-overview tbody tr');
     for (var n=0; n<items.length; n++) items[n].hidden = !!((category && items[n].getAttribute('data-category') !== category) || items[n].getAttribute('data-search').toLowerCase().indexOf(query) === -1);
   }
   if (byID('category-filter')) { byID('category-filter').addEventListener('change',filter); byID('script-search').addEventListener('input',filter); }
