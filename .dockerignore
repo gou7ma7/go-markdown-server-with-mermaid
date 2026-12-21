@@ -1,5 +1,7 @@
 # Git files
 .git
+**/.script-library.json
+**/.script-tests.json
 .gitignore
 
 # Documentation

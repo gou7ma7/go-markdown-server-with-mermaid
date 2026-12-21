@@ -134,8 +134,8 @@ func TestMarkdownPathsAllowReadableFileNames(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"../secret", "docs/../secret", "docs\\secret", "docs//secret"} {
-		if err := server.validatePath(path); err == nil {
-			t.Errorf("validatePath(%q) unexpectedly succeeded", path)
+		if _, err := server.resolveContentPath(path, false); err == nil {
+			t.Errorf("resolveContentPath(%q) unexpectedly succeeded", path)
 		}
 	}
 }
@@ -319,7 +319,11 @@ func TestEmbeddedKatexAssets(t *testing.T) {
 			if !strings.HasPrefix(response.Header().Get("Content-Type"), test.contentType) {
 				t.Errorf("Content-Type = %q", response.Header().Get("Content-Type"))
 			}
-			if response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			expectedCache := "no-cache"
+			if strings.HasPrefix(test.path, katexAssetPrefix) {
+				expectedCache = "public, max-age=31536000, immutable"
+			}
+			if response.Header().Get("Cache-Control") != expectedCache {
 				t.Errorf("Cache-Control = %q", response.Header().Get("Cache-Control"))
 			}
 			if !strings.Contains(response.Body.String(), test.contains) {
@@ -378,7 +382,11 @@ func TestEmbeddedMermaidAssets(t *testing.T) {
 			if !strings.HasPrefix(response.Header().Get("Content-Type"), test.contentType) {
 				t.Errorf("Content-Type = %q", response.Header().Get("Content-Type"))
 			}
-			if response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			expectedCache := "no-cache"
+			if test.path == mermaidLibraryPath || test.path == mermaidLegacyLibraryPath {
+				expectedCache = "public, max-age=31536000, immutable"
+			}
+			if response.Header().Get("Cache-Control") != expectedCache {
 				t.Errorf("Cache-Control = %q", response.Header().Get("Cache-Control"))
 			}
 			if !strings.Contains(response.Body.String(), test.contains) {

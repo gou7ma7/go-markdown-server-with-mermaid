@@ -1,0 +1,8 @@
+{
+  "directory": "js_backup",
+  "categories": {
+    "reader.user.js": "阅读",
+    "navigation.user.js": "导航",
+    "links.user.js": "链接"
+  }
+}

@@ -96,7 +96,10 @@ func describeLibraryScript(filename string, code []byte, modified time.Time) lib
 	}
 	id := sha256.Sum256([]byte(filename))
 	hash := sha256.Sum256(code)
-	entry := libraryScript{ID: hex.EncodeToString(id[:])[:16], Filename: filename, Name: first("name:zh-CN", "name"), Description: first("description:zh-CN", "description"), Version: first("version"), Author: first("author"), Category: "阅读", Rules: append(metadata["match"], metadata["include"]...), Bytes: len(code), Modified: modified.Unix(), Code: code, SHA256: hex.EncodeToString(hash[:])}
+	entry := libraryScript{ID: hex.EncodeToString(id[:])[:16], Filename: filename, Name: first("name:zh-CN", "name"), Description: first("description:zh-CN", "description"), Version: first("version"), Author: first("author"), Category: first("category:zh-CN", "category"), Rules: append(metadata["match"], metadata["include"]...), Bytes: len(code), Modified: modified.Unix(), Code: code, SHA256: hex.EncodeToString(hash[:])}
+	if entry.Category == "" {
+		entry.Category = "阅读"
+	}
 	if entry.Name == "" {
 		entry.Name = strings.TrimSuffix(filename, filepath.Ext(filename))
 	}
@@ -111,16 +114,6 @@ func describeLibraryScript(filename string, code []byte, modified time.Time) lib
 			entry.Grants = append(entry.Grants, grant)
 		}
 	}
-	if strings.Contains(filename, "linkify") {
-		entry.Category = "链接"
-	}
-	if strings.Contains(filename, "scroll") {
-		entry.Category = "导航"
-	}
-	if filename == "script-injection-probe.user.js" {
-		entry.ID = "reader-probe"
-		entry.Category = "调试"
-	}
 	if !modified.IsZero() {
 		entry.Updated = modified.In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04")
 	}
@@ -129,9 +122,13 @@ func describeLibraryScript(filename string, code []byte, modified time.Time) lib
 	return entry
 }
 
-func (s *Server) libraryScripts() ([]libraryScript, error) {
+func (s *Server) libraryScripts(r *http.Request) ([]libraryScript, error) {
 	items := []libraryScript{}
-	dir, err := s.resolveContentPath("js_backup", false)
+	config, err := s.loadScriptLibraryConfig()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := s.resolveContentPath(config.Directory, false)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +143,7 @@ func (s *Server) libraryScripts() ([]libraryScript, error) {
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || strings.HasPrefix(entry.Name(), ".") || !strings.EqualFold(filepath.Ext(entry.Name()), ".js") {
 			continue
 		}
-		file, err := s.resolveContentPath("js_backup/"+entry.Name(), false)
+		file, err := s.resolveContentPath(config.Directory+"/"+entry.Name(), false)
 		if err != nil {
 			continue
 		}
@@ -166,7 +163,11 @@ func (s *Server) libraryScripts() ([]libraryScript, error) {
 		if len(code) == 0 || len(code) > scriptLibraryMaxBytes || !utf8.Valid(code) {
 			continue
 		}
-		items = append(items, describeLibraryScript(entry.Name(), code, info.ModTime()))
+		item := describeLibraryScript(entry.Name(), code, info.ModTime())
+		if category, ok := config.Categories[entry.Name()]; ok {
+			item.Category = category
+		}
+		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Modified == items[j].Modified {
@@ -174,7 +175,15 @@ func (s *Server) libraryScripts() ([]libraryScript, error) {
 		}
 		return items[i].Modified > items[j].Modified
 	})
-	items = append(items, describeLibraryScript("script-injection-probe.user.js", scriptInjectionProbe, time.Time{}))
+	code, err := scriptProbeSource(r)
+	if err != nil {
+		return nil, err
+	}
+	probe := describeLibraryScript("script-injection-probe.user.js", code, time.Time{})
+	probe.ID, probe.Category = "reader-probe", "调试"
+	probe.SourceURL = scriptLibraryPrefix + "source/reader-probe.user.js"
+	probe.TestURL = scriptLibraryPrefix + "test?script=reader-probe"
+	items = append(items, probe)
 	return items, nil
 }
 
@@ -212,7 +221,7 @@ func (s *Server) handleScriptLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", 405)
 		return
 	}
-	items, err := s.libraryScripts()
+	items, err := s.libraryScripts(r)
 	if err != nil {
 		http.Error(w, "脚本目录不可用，请检查 NAS 挂载", 503)
 		return
@@ -253,14 +262,26 @@ func (s *Server) handleScriptLibrary(w http.ResponseWriter, r *http.Request) {
 	for i := range paragraphs {
 		paragraphs[i] = i + 1
 	}
+	categories := []string{}
+	seen := map[string]bool{}
+	for _, item := range items {
+		if !seen[item.Category] {
+			categories = append(categories, item.Category)
+			seen[item.Category] = true
+		}
+	}
+	sort.Strings(categories)
 	data := struct {
-		Scripts    []libraryScript
-		Selected   libraryScript
-		Test       bool
-		CSRF       string
-		CanReport  bool
-		Paragraphs []int
-	}{items, selected, route == "test", csrfForPage(w, r), s.managementAuthenticated(w, r), paragraphs}
+		Scripts                                  []libraryScript
+		Selected                                 libraryScript
+		Test                                     bool
+		CSRF                                     string
+		CanReport                                bool
+		Paragraphs                               []int
+		Categories                               []string
+		ReaderStyle, LibraryStyle, LibraryScript string
+	}{items, selected, route == "test", csrfForPage(w, r), s.managementAuthenticated(w, r), paragraphs, categories,
+		s.readerStyleURL(), assetURL(scriptLibraryPrefix+"assets/style-v1.css", scriptLibraryCSS), assetURL(scriptLibraryPrefix+"assets/app-v1.js", scriptLibraryJS)}
 	t, err := template.New("script-library").Parse(scriptLibraryHTML)
 	if err != nil {
 		http.Error(w, "Template error", 500)
@@ -329,7 +350,7 @@ func (s *Server) handleScriptTestReports(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "请刷新页面后重试", 403)
 		return
 	}
-	items, err := s.libraryScripts()
+	items, err := s.libraryScripts(r)
 	if err != nil {
 		http.Error(w, "脚本目录不可用", 503)
 		return

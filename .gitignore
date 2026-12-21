@@ -31,6 +31,8 @@ go.work.sum
 .runtime.env*
 .management-users*.json
 .sync-*
+.script-library.json
+.script-tests.json
 .baseline*
 secrets/
 

@@ -127,7 +127,7 @@ func TestDiagnosticAssetsAndMetadata(t *testing.T) {
 		if !strings.HasPrefix(response.Header().Get("Content-Type"), asset.contentType) {
 			t.Errorf("%s Content-Type = %q", asset.path, response.Header().Get("Content-Type"))
 		}
-		if response.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		if response.Header().Get("Cache-Control") != "no-cache" {
 			t.Errorf("%s Cache-Control = %q", asset.path, response.Header().Get("Cache-Control"))
 		}
 		if !strings.Contains(response.Body.String(), asset.contains) {

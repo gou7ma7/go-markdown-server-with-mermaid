@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .Test}}{{.Selected.Name}} · 测试{{else}}我的脚本库{{end}}</title>
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/__scripts/assets/style-v1.css">
-  <script defer src="/__scripts/assets/app-v1.js"></script>
+  <link rel="stylesheet" href="{{.ReaderStyle}}">
+  <link rel="stylesheet" href="{{.LibraryStyle}}">
+  <script defer src="{{.LibraryScript}}"></script>
 </head>
 <body>
 <div class="page container" data-test-script="{{if .Test}}{{.Selected.ID}}{{end}}" data-can-report="{{.CanReport}}">
@@ -28,7 +28,7 @@
   <p id="install-status" class="notice" role="status">安装后请回到本页测试。网页不会把点击安装当成安装成功。</p>
   <input id="script-csrf" type="hidden" value="{{.CSRF}}">
   {{if not .Test}}
-  <section class="library-filter"><label>筛选<select id="category-filter"><option value="">全部</option><option>阅读</option><option>导航</option><option>链接</option><option>调试</option></select></label><label>查找<input id="script-search" type="search" placeholder="名称或用途"></label></section>
+  <section class="library-filter"><label>筛选<select id="category-filter"><option value="">全部</option>{{range .Categories}}<option>{{.}}</option>{{end}}</select></label><label>查找<input id="script-search" type="search" placeholder="名称或用途"></label></section>
   <section id="script-list" aria-label="脚本列表">
     {{range .Scripts}}<article id="script-{{.ID}}" class="script-item" data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}">
       <div class="script-heading"><h2>{{.Name}}</h2><span>{{.Category}}</span></div>
@@ -39,7 +39,7 @@
       <details><summary>详情与安装链接</summary><p>文件：{{.Filename}}{{if .Author}} · 作者：{{.Author}}{{end}}</p><p>适用规则：{{range .Rules}}<code>{{.}}</code> {{else}}未声明，请在安装确认框中检查{{end}}</p>{{if .Grants}}<p>接口：{{range .Grants}}<code>{{.}}</code> {{end}}</p>{{end}}<p>再次安装前可查看版本和更新日期；本页无法读取浏览器中的全部已安装脚本。</p><input class="source-link" readonly data-source="{{.SourceURL}}" aria-label="脚本安装链接"><a href="{{.SourceURL}}">查看脚本源文件</a></details>
     </article>{{end}}
   </section>
-  <p class="maintenance">通过 fnOS 文件管理在 Markdown-reader/content/js_backup 中添加或修改 .js 文件，刷新本页即可更新。当前安装库以本服务的文件为准。</p>
+  <p class="maintenance">通过文件管理在已配置的脚本目录中添加或修改 .js 文件，刷新本页即可更新。</p>
   {{else}}
   <section class="test-panel">
     <p>本次待测版本：{{.Selected.Version}}。请在 Via 的安装确认或脚本设置中核对实际版本；本页只记录库中版本及你的测试结论。</p>

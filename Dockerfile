@@ -31,9 +31,6 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifi
 COPY third_party/mermaid/LICENSE /licenses/mermaid/LICENSE
 COPY third_party/katex/LICENSE /licenses/katex/LICENSE
 
-# Copy sample content files (includes both .md and .css files)
-COPY content/ /content/
-
 # Expose port
 EXPOSE 8080
 

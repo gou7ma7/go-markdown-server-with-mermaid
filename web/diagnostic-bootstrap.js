@@ -188,7 +188,8 @@
 
       probe = probes[index];
       index += 1;
-      loadScript(probe.url, probe.marker, probe.type, 6000, function (result) {
+      var revision = document.body.getAttribute("data-asset-revision") || "";
+      loadScript(probe.url + "?v=" + encodeURIComponent(revision), probe.marker, probe.type, 6000, function (result) {
         report.capabilities[probe.name === "module" ? "moduleScript" : probe.name] =
           result.status === "ok";
         report.capabilities[probe.name + "ProbeStatus"] = result.status;

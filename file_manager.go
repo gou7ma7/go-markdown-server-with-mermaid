@@ -51,6 +51,7 @@ type managementSession struct {
 }
 type breadcrumb struct{ Label, Href string }
 type managerPageData struct {
+	ReaderStyle, ManagerStyle, ManagerScript                               string
 	Title                                                                  string
 	Content                                                                template.HTML
 	HasContent, HasMermaid, HasMath, CanManage                             bool
@@ -318,14 +319,12 @@ func (s *Server) handleFilePage(w http.ResponseWriter, r *http.Request) {
 	}
 	relative := strings.TrimPrefix(r.URL.Path, "/")
 	if relative == "style.css" {
-		file := filepath.Join(s.contentDir, "style.css")
-		info, err := os.Lstat(file)
-		if err != nil || !info.Mode().IsRegular() {
+		content, err := s.readerStyle()
+		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/css")
-		http.ServeFile(w, r, file)
+		s.embeddedAssetHandler("text/css; charset=utf-8", content)(w, r)
 		return
 	}
 	file, err := s.resolveContentPath(relative, true)
@@ -440,15 +439,18 @@ func rewriteImageSources(content, directory string) string {
 }
 
 func (s *Server) renderFilePage(w http.ResponseWriter, r *http.Request, data managerPageData) {
-	data.MermaidStyle = mermaidStylePath
-	data.MermaidProbe = mermaidModernSyntaxProbePath
-	data.MermaidLoader = mermaidLoaderPath
-	data.MermaidInit = mermaidInitPath
+	data.ReaderStyle = s.readerStyleURL()
+	data.ManagerStyle = assetURL(managerStylePath, managerStyle)
+	data.ManagerScript = assetURL(managerScriptPath, managerScript)
+	data.MermaidStyle = assetURL(mermaidStylePath, mermaidStyle)
+	data.MermaidProbe = assetURL(mermaidModernSyntaxProbePath, mermaidModernSyntaxProbe)
+	data.MermaidLoader = assetURL(mermaidLoaderPath, mermaidLoader)
+	data.MermaidInit = assetURL(mermaidInitPath, mermaidInit)
 	data.KatexStyle = katexStylePath
-	data.KatexReaderStyle = katexReaderStylePath
+	data.KatexReaderStyle = assetURL(katexReaderStylePath, katexReaderStyle)
 	data.KatexLibrary = katexLibraryPath
 	data.KatexAutoRender = katexAutoRenderPath
-	data.KatexInit = katexInitPath
+	data.KatexInit = assetURL(katexInitPath, katexInit)
 	t, err := template.New("files").Parse(managerPage)
 	if err != nil {
 		http.Error(w, "Template error", 500)

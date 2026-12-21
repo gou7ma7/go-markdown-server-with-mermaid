@@ -30,7 +30,7 @@ func TestNavigationOrdersByModificationTimeAndRefreshes(t *testing.T) {
 		}
 	}
 	active := filepath.Join(server.contentDir, "a-old.md")
-	items, err := server.navigationItems(active)
+	items, err := server.directoryItems(filepath.Dir(active), active)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestNavigationOrdersByModificationTimeAndRefreshes(t *testing.T) {
 	if err := os.Chtimes(active, now, now); err != nil {
 		t.Fatal(err)
 	}
-	items, err = server.navigationItems(active)
+	items, err = server.directoryItems(filepath.Dir(active), active)
 	if err != nil {
 		t.Fatal(err)
 	}

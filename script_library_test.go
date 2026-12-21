@@ -19,6 +19,12 @@ func libraryServer(t *testing.T) *Server {
 	return s
 }
 
+func libraryCatalogRequest() *http.Request {
+	r := httptest.NewRequest("GET", "/__scripts/", nil)
+	r.Host = "192.168.31.214:8090"
+	return r
+}
+
 func libraryRequest(s *Server, method, route string, body string, cookies []*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, route, strings.NewReader(body))
 	r.RemoteAddr = "192.168.31.20:2345"
@@ -36,7 +42,7 @@ func libraryRequest(s *Server, method, route string, body string, cookies []*htt
 
 func TestScriptLibraryMetadataAndSafeSource(t *testing.T) {
 	s := libraryServer(t)
-	items, err := s.libraryScripts()
+	items, err := s.libraryScripts(libraryCatalogRequest())
 	if err != nil || len(items) != 2 {
 		t.Fatalf("catalog: %v, count %d", err, len(items))
 	}
@@ -87,7 +93,7 @@ func TestScriptLibraryRejectsSymlinkAndEscapesMetadata(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(s.contentDir, "js_backup/link.js")); err != nil {
 		t.Fatal(err)
 	}
-	items, err := s.libraryScripts()
+	items, err := s.libraryScripts(libraryCatalogRequest())
 	if err != nil || len(items) != 3 {
 		t.Fatal("symlink was listed")
 	}
@@ -102,7 +108,7 @@ func TestScriptLibraryRejectsSymlinkAndEscapesMetadata(t *testing.T) {
 
 func TestScriptReportsPersistRequireCSRFAndCurrentVersion(t *testing.T) {
 	s := libraryServer(t)
-	items, _ := s.libraryScripts()
+	items, _ := s.libraryScripts(libraryCatalogRequest())
 	item := items[0]
 	page := libraryRequest(s, "GET", "/__scripts/test?script="+item.ID, "", nil)
 	var csrf *http.Cookie

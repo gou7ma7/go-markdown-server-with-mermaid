@@ -232,7 +232,8 @@ not interleave their content.
 - `/` serves `content/index.md`
 - `/about` and `/about.md` serve `content/about.md`
 - `/docs/` serves `content/docs/index.md`
-- `/style.css` serves `content/style.css`
+- `/style.css` serves a custom `content/style.css` when present, otherwise the
+  single default stylesheet embedded from `web/reader-default.css`
 - versioned `/assets/` URLs serve the Mermaid files and compatibility loader
   embedded in the Go binary
 - `PUT /api/v1/documents/{filename}` replaces one Markdown document when
@@ -270,19 +271,37 @@ This option does not exempt `/api/v1/documents/` or `/api/v1/sync/` from the API
 write token, does not change outgoing Basic/token machine authentication, and
 does not bypass the deployment HTTP Basic or CloudFront origin guard.
 
-As in the upstream project, an unknown Markdown route falls back to
-`content/index.md` when that file exists.
+Unknown document routes return HTTP 404 after checking the corresponding `.md`
+filename. An empty content directory shows an empty file list; the server does
+not create a welcome article. An optional example lives in `examples/welcome.md`.
 
 ## Personal Via script library
 
-`/__scripts/` lists the top-level `.js` files in `content/js_backup`, plus a small
-reader injection probe. Userscript metadata supplies names, versions, website
+`/__scripts/` lists top-level `.js` files in the configured directory (default
+`content/js_backup`), plus a small reader injection probe. Userscript metadata supplies names, versions, website
 rules and grants. Maintain files through the existing NAS file manager. The
 reading toolbar and `/__diag/` link to the library; article title styling stays
 unchanged. The library does not execute stored script bodies.
 The compact table at the top links directly to each script's details, installation
 and test page; each detail card links back to the table. Search/category filters
 apply to both views so small-screen users need fewer page turns.
+
+Put `.script-library.json` in the persistent content directory to select a script
+directory and override categories by exact filename. It is reread on each request;
+editing it through the NAS file manager needs only a page refresh. See
+[`config/script-library.example.json`](config/script-library.example.json).
+Without an override, `@category:zh-CN` or `@category` supplies the category; an
+undeclared category defaults to reading. The category filter follows the catalog.
+Invalid configuration is reported rather than silently switching directories.
+The built-in probe's match rule is generated from the current reader URL, so no
+personal NAS IP or public domain is compiled into its source. Installing it from
+a different reader host gives a rule for that host.
+
+First-party scripts/styles use content-revision query strings plus `no-cache`
+and strong ETags. Changed pages obtain current resources even if a previous fixed
+URL was cached as immutable; unchanged resources can return 304. Fixed-version
+third-party libraries retain long-lived caching. Only the current implementation
+is served at each route.
 
 Install links end in `.user.js` so Via can offer its native install confirmation.
 If a Via version displays source instead, the same URL can be imported through
@@ -358,10 +377,10 @@ go-markdown-server-with-mermaid/
 ├── go.mod
 ├── Dockerfile
 ├── docker-compose.yml
-├── content/
-│   ├── index.md
-│   └── style.css
+├── examples/welcome.md # Optional example, never created automatically
+├── config/script-library.example.json
 ├── web/
+│   ├── reader-default.css
 │   ├── mermaid-11.16.0.min.js
 │   ├── mermaid-10.9.6.min.js
 │   ├── mermaid-modern-syntax-probe.js

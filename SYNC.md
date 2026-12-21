@@ -78,8 +78,9 @@ content directory. The image and configuration are shared; roles differ:
 
 Bootstrap once against the actual persistent content directory before pinning
 its identity. Do not leave `SYNC_INIT_ONLY` in the production environment. A new
-empty volume may receive the repository's sample Home; an existing empty volume
-is not repopulated after deliberate deletions.
+empty volume starts with an empty file list. The server never creates a sample
+article, including after deliberate deletions. Default styling is embedded and
+does not need to be written into the document volume.
 
 Do not enable nightly work until AWS really stores its own documents. A
 CloudFront URL still forwarding to NAS fails the peer node/role checks. Start

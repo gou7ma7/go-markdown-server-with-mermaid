@@ -217,8 +217,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/__diag/assets/probe-es2020-v1.js", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticProbeES2020)))
 	mux.HandleFunc("/__diag/assets/probe-module-v1.js", s.diagnosticHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", diagnosticProbeModule)))
 	mux.HandleFunc("/__diag/", s.diagnosticHeadersMiddleware(s.handleDiagnosticPage))
-	mux.HandleFunc(mermaidLibraryPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidLibrary)))
-	mux.HandleFunc(mermaidLegacyLibraryPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidLegacyLibrary)))
+	mux.HandleFunc(mermaidLibraryPath, s.securityHeadersMiddleware(s.immutableAssetHandler("text/javascript; charset=utf-8", mermaidLibrary)))
+	mux.HandleFunc(mermaidLegacyLibraryPath, s.securityHeadersMiddleware(s.immutableAssetHandler("text/javascript; charset=utf-8", mermaidLegacyLibrary)))
 	mux.HandleFunc(mermaidModernSyntaxProbePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidModernSyntaxProbe)))
 	mux.HandleFunc(mermaidLoaderPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidLoader)))
 	mux.HandleFunc(mermaidInitPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", mermaidInit)))
@@ -273,7 +273,7 @@ func (s *Server) handleDiagnosticPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = w.Write(diagnosticHTML)
+	renderDiagnosticHTML(w)
 }
 
 func (s *Server) handleDiagnosticMeta(w http.ResponseWriter, r *http.Request) {
@@ -298,17 +298,17 @@ func (s *Server) handleDiagnosticMeta(w http.ResponseWriter, r *http.Request) {
 		"legacyMermaidVersion":  "10.9.6",
 		"legacyMermaidPath":     mermaidLegacyLibraryPath,
 		"legacyMermaidBytes":    len(mermaidLegacyLibrary),
-		"modernSyntaxProbePath": mermaidModernSyntaxProbePath,
-		"loaderPath":            mermaidLoaderPath,
-		"initPath":              mermaidInitPath,
+		"modernSyntaxProbePath": assetURL(mermaidModernSyntaxProbePath, mermaidModernSyntaxProbe),
+		"loaderPath":            assetURL(mermaidLoaderPath, mermaidLoader),
+		"initPath":              assetURL(mermaidInitPath, mermaidInit),
 		"katexVersion":          katexVersion,
 		"katexPath":             katexLibraryPath,
 		"katexBytes":            len(katexLibrary),
 		"katexSHA256":           fmt.Sprintf("%x", katexSum),
 		"katexAutoRenderPath":   katexAutoRenderPath,
 		"katexStylePath":        katexStylePath,
-		"katexInitPath":         katexInitPath,
-		"katexReaderStylePath":  katexReaderStylePath,
+		"katexInitPath":         assetURL(katexInitPath, katexInit),
+		"katexReaderStylePath":  assetURL(katexReaderStylePath, katexReaderStyle),
 		"securityHeaders":       s.enableSecurityHeaders,
 	})
 }
@@ -499,19 +499,6 @@ func writeDiagnosticJSONHead(w http.ResponseWriter, status int) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-}
-
-func (s *Server) embeddedAssetHandler(contentType string, content []byte) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(content))
-	}
 }
 
 func (s *Server) katexAssetHandler(w http.ResponseWriter, r *http.Request) {
@@ -783,36 +770,6 @@ func readWriteAPIBody(r *http.Request) ([]byte, error) {
 	return body, nil
 }
 
-func (s *Server) writeDocumentAtomically(fileName string, content []byte) error {
-	filePath := filepath.Join(s.contentDir, fileName)
-	if !s.isPathSafe(filePath) {
-		return errors.New("invalid document path")
-	}
-	temporaryFile, err := os.CreateTemp(s.contentDir, ".markdown-write-*")
-	if err != nil {
-		return err
-	}
-	temporaryPath := temporaryFile.Name()
-	defer os.Remove(temporaryPath)
-
-	if err := temporaryFile.Chmod(0o644); err != nil {
-		temporaryFile.Close()
-		return err
-	}
-	if _, err := temporaryFile.Write(content); err != nil {
-		temporaryFile.Close()
-		return err
-	}
-	if err := temporaryFile.Sync(); err != nil {
-		temporaryFile.Close()
-		return err
-	}
-	if err := temporaryFile.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporaryPath, filePath)
-}
-
 func writeDocumentAPIJSON(w http.ResponseWriter, status int, response interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -822,10 +779,6 @@ func writeDocumentAPIJSON(w http.ResponseWriter, status int, response interface{
 
 func (s *Server) handleMarkdown(w http.ResponseWriter, r *http.Request) {
 	s.handleFilePage(w, r)
-}
-
-func (s *Server) navigationItems(activeFilePath string) ([]navigationItem, error) {
-	return s.directoryItems(filepath.Dir(activeFilePath), activeFilePath)
 }
 
 func relativeTime(updatedAt, now time.Time) string {
@@ -1078,13 +1031,6 @@ func findSingleBackslashDelimiter(line []byte, start int, closingCharacter byte)
 	return -1
 }
 
-func (s *Server) extractTitle(content string) string {
-	if heading := extractHeading(content); hasMeaningfulTitle(heading) {
-		return heading
-	}
-	return "Markdown Server"
-}
-
 func extractHeading(content string) string {
 	lines := strings.Split(content, "\n")
 	for _, line := range lines {
@@ -1094,432 +1040,6 @@ func extractHeading(content string) string {
 		}
 	}
 	return ""
-}
-
-func (s *Server) ensureSampleContent() error {
-	// Create sample index.md file if content directory is empty
-	if err := s.ensureIndexFile(); err != nil {
-		return err
-	}
-
-	// Create style.css file if it doesn't exist
-	if err := s.ensureStyleFile(); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (s *Server) ensureIndexFile() error {
-	// Check if content directory is empty
-	isEmpty, err := s.isContentDirEmpty()
-	if err != nil {
-		return err
-	}
-
-	if isEmpty {
-		// Create sample index.md file
-		indexPath := filepath.Join(s.contentDir, "index.md")
-		sampleContent := `# Welcome to the Markdown Server
-
-This is a sample markdown file that demonstrates the functionality of our Go-based markdown server.
-
-## Features
-
-- **Markdown to HTML conversion**: All ` + "`" + `.md` + "`" + ` files are automatically converted to HTML
-- **Mermaid diagrams**: Fenced ` + "`" + `mermaid` + "`" + ` blocks render as SVG in the browser
-- **Clean URLs**: Access files with or without the ` + "`" + `.md` + "`" + ` extension
-- **Template rendering**: Content is wrapped in a clean HTML template
-- **CSS styling**: Styles are served from the content directory
-- **Auto-generated content**: This sample file was created automatically!
-
-## Getting Started
-
-1. Place your markdown files in the ` + "`" + `content/` + "`" + ` directory
-2. Start the server
-3. Navigate to ` + "`" + `http://localhost:8080` + "`" + ` to view your content
-
-## Sample Content
-
-Here's some sample markdown content:
-
-### Code Example
-
-` + "```" + `go
-func main() {
-    fmt.Println("Hello, Markdown Server!")
-}
-` + "```" + `
-
-### Lists
-
-- Item 1
-- Item 2
-- Item 3
-
-### Mermaid Diagram
-
-` + "```" + `mermaid
-flowchart LR
-    Markdown --> HTML
-    HTML --> SVG
-` + "```" + `
-
-### Links
-
-Visit [GitHub](https://github.com) for more projects.
-
----
-
-*This server automatically converts this markdown to HTML!*
-`
-
-		if err := os.WriteFile(indexPath, []byte(sampleContent), 0644); err != nil {
-			return fmt.Errorf("failed to create sample index.md: %w", err)
-		}
-
-		fmt.Printf("Created sample index.md file at %s\n", indexPath)
-	}
-
-	return nil
-}
-
-func (s *Server) ensureStyleFile() error {
-	cssPath := filepath.Join(s.contentDir, "style.css")
-	if _, err := os.Stat(cssPath); os.IsNotExist(err) {
-		cssContent := `/* Reset and base styles */
-* {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
-}
-
-/* CSS Custom Properties for light and dark themes */
-:root {
-    --bg-color: #f8f9fa;
-    --container-bg: white;
-    --text-color: #333;
-    --heading-color: #2c3e50;
-    --heading-secondary: #34495e;
-    --nav-bg: #2c3e50;
-    --nav-text: white;
-    --nav-accent: #3498db;
-    --link-color: #3498db;
-    --link-hover: #2980b9;
-    --code-bg: #f4f4f4;
-    --border-color: #ddd;
-    --table-bg: #f8f9fa;
-    --blockquote-bg: #f8f9fa;
-    --hr-color: #ecf0f1;
-    --shadow: rgba(0, 0, 0, 0.1);
-}
-
-/* Dark mode variables - automatically applied when user prefers dark mode */
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg-color: #1a1a1a;
-        --container-bg: #2d2d2d;
-        --text-color: #e0e0e0;
-        --heading-color: #ffffff;
-        --heading-secondary: #b0b0b0;
-        --nav-bg: #1f1f1f;
-        --nav-text: #ffffff;
-        --nav-accent: #4fc3f7;
-        --link-color: #4fc3f7;
-        --link-hover: #81d4fa;
-        --code-bg: #3a3a3a;
-        --border-color: #555;
-        --table-bg: #3a3a3a;
-        --blockquote-bg: #3a3a3a;
-        --hr-color: #555;
-        --shadow: rgba(0, 0, 0, 0.3);
-    }
-}
-
-body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-    line-height: 1.6;
-    color: var(--text-color);
-    background-color: var(--bg-color);
-    transition: background-color 0.3s ease, color 0.3s ease;
-}
-
-.container {
-    max-width: 800px;
-    margin: 0 auto;
-    background-color: var(--container-bg);
-    min-height: 100vh;
-    box-shadow: 0 0 20px var(--shadow);
-    transition: background-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-/* Navigation */
-nav {
-    background-color: var(--nav-bg);
-    padding: 0.75rem 1rem;
-    border-bottom: 3px solid var(--nav-accent);
-    transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-nav a {
-    color: var(--nav-text);
-    display: block;
-    padding: 0.55rem 0.75rem;
-    border-left: 3px solid transparent;
-    text-decoration: none;
-    font-weight: 500;
-    transition: color 0.3s ease;
-}
-
-nav a + a {
-    margin-top: 0.35rem;
-}
-
-.nav-label {
-    display: block;
-    font-size: 1.05rem;
-}
-
-.nav-updated {
-    display: block;
-    margin-top: 0.15rem;
-    color: #d6e6f5;
-    font-size: 0.78rem;
-    font-weight: 400;
-}
-
-nav a:hover {
-    color: var(--nav-accent);
-}
-
-nav a.active {
-    color: var(--nav-accent);
-    border-left-color: var(--nav-accent);
-    background-color: var(--container-bg);
-}
-
-nav a.active .nav-updated {
-    color: var(--heading-secondary);
-}
-
-/* Main content */
-main {
-    padding: 2rem;
-}
-
-/* Typography */
-h1, h2, h3, h4, h5, h6 {
-    margin-bottom: 1rem;
-    color: var(--heading-color);
-    line-height: 1.2;
-    transition: color 0.3s ease;
-}
-
-h1 {
-    font-size: 2.5rem;
-    border-bottom: 3px solid var(--nav-accent);
-    padding-bottom: 0.5rem;
-    margin-bottom: 1.5rem;
-    transition: border-color 0.3s ease;
-}
-
-h2 {
-    font-size: 2rem;
-    margin-top: 2rem;
-    color: var(--heading-secondary);
-}
-
-h3 {
-    font-size: 1.5rem;
-    margin-top: 1.5rem;
-    color: var(--heading-secondary);
-}
-
-p {
-    margin-bottom: 1rem;
-    text-align: justify;
-}
-
-/* Links */
-a {
-    color: var(--link-color);
-    text-decoration: none;
-    transition: color 0.3s ease;
-}
-
-a:hover {
-    text-decoration: underline;
-    color: var(--link-hover);
-}
-
-/* Lists */
-ul, ol {
-    margin-bottom: 1rem;
-    padding-left: 2rem;
-}
-
-li {
-    margin-bottom: 0.5rem;
-}
-
-/* Code blocks */
-pre {
-    background-color: var(--code-bg);
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 1rem;
-    margin-bottom: 1rem;
-    overflow-x: auto;
-    font-family: 'Monaco', 'Courier New', monospace;
-    font-size: 0.9rem;
-    transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-code {
-    background-color: var(--code-bg);
-    padding: 0.2rem 0.4rem;
-    border-radius: 3px;
-    font-family: 'Monaco', 'Courier New', monospace;
-    font-size: 0.9rem;
-    transition: background-color 0.3s ease;
-}
-
-pre code {
-    background-color: transparent;
-    padding: 0;
-}
-
-/* Blockquotes */
-blockquote {
-    border-left: 4px solid var(--nav-accent);
-    margin: 1rem 0;
-    padding: 0.5rem 1rem;
-    background-color: var(--blockquote-bg);
-    font-style: italic;
-    transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-/* Horizontal rules */
-hr {
-    border: none;
-    border-top: 2px solid var(--hr-color);
-    margin: 2rem 0;
-    transition: border-color 0.3s ease;
-}
-
-/* Tables */
-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 1rem;
-}
-
-th, td {
-    border: 1px solid var(--border-color);
-    padding: 0.75rem;
-    text-align: left;
-    transition: border-color 0.3s ease;
-}
-
-th {
-    background-color: var(--table-bg);
-    font-weight: 600;
-    transition: background-color 0.3s ease;
-}
-
-tr:nth-child(even) {
-    background-color: var(--table-bg);
-    transition: background-color 0.3s ease;
-}
-
-/* Strong and emphasis */
-strong {
-    font-weight: 600;
-    color: var(--heading-color);
-    transition: color 0.3s ease;
-}
-
-em {
-    font-style: italic;
-    color: var(--heading-secondary);
-    transition: color 0.3s ease;
-}
-
-/* Responsive design */
-@media (max-width: 768px) {
-    .container {
-        margin: 0;
-        box-shadow: none;
-    }
-    
-    nav {
-        padding: 1rem;
-    }
-    
-    main {
-        padding: 1rem;
-    }
-    
-    h1 {
-        font-size: 2rem;
-    }
-    
-    h2 {
-        font-size: 1.5rem;
-    }
-    
-    pre {
-        font-size: 0.8rem;
-    }
-}`
-
-		if err := os.WriteFile(cssPath, []byte(cssContent), 0644); err != nil {
-			return fmt.Errorf("failed to create sample style.css: %w", err)
-		}
-
-		fmt.Printf("Created sample style.css file at %s\n", cssPath)
-	}
-
-	return nil
-}
-
-func (s *Server) isContentDirEmpty() (bool, error) {
-	entries, err := os.ReadDir(s.contentDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return true, nil
-		}
-		return false, err
-	}
-
-	// Check if there are any .md files
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
-			return false, nil
-		}
-	}
-
-	return true, nil
-}
-
-// validatePath checks for obvious path traversal attempts
-func (s *Server) validatePath(path string) error {
-	// Keep routes relative and reject traversal. File names themselves may
-	// contain spaces or non-ASCII text, so do not restrict them to ASCII.
-	if strings.ContainsRune(path, 0) ||
-		strings.Contains(path, "//") ||
-		strings.HasPrefix(path, "/") ||
-		strings.Contains(path, "\\") {
-		return fmt.Errorf("invalid path: contains dangerous characters")
-	}
-
-	for _, segment := range strings.Split(path, "/") {
-		if segment == "." || segment == ".." {
-			return fmt.Errorf("invalid path: contains traversal")
-		}
-	}
-
-	return nil
 }
 
 // isPathSafe ensures the resolved path is within the content directory
@@ -1581,12 +1101,6 @@ func main() {
 		log.Fatal("Could not load trusted management networks")
 	}
 
-	// Seed only a new volume. An existing empty replica can mean deliberate deletions.
-	if _, err := os.Stat(filepath.Join(contentDir, ".sync-root-id")); os.IsNotExist(err) && os.Getenv("SYNC_STORAGE_ID") == "" {
-		if err := server.ensureSampleContent(); err != nil {
-			log.Printf("Warning: Failed to create sample content: %v", err)
-		}
-	}
 	server.apiWriteMu.Lock()
 	syncErr := server.refreshSyncLocked()
 	server.apiWriteMu.Unlock()
