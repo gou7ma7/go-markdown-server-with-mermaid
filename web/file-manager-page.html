@@ -21,6 +21,8 @@
   <div class="container" data-can-manage="{{.CanManage}}">
     <div class="reader-toolbar">
       {{if .HasContent}}<a class="skip-to-content" href="#markdown-main-content">跳转到正文</a>{{end}}
+      <a class="manager-button" href="/__scripts/">脚本库</a>
+      <a class="manager-button" href="/__diag/">设备检测</a>
       <form class="refresh-form" method="post" action="/manage/refresh" data-refresh-form><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="return" value="{{.Return}}"><button class="manager-button" type="submit">刷新</button></form>
       <a class="manager-button upload-button" href="/manage/upload?directory={{.Directory}}" data-upload-toggle>上传文件</a>
     </div>

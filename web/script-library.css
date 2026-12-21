@@ -1,0 +1,30 @@
+[hidden] { display:none !important; }
+body { margin:0; }
+.page { max-width:900px; margin:0 auto; padding:16px; box-sizing:border-box; color:var(--text-color,#111); background:var(--container-bg,#fff); font-size:17px; line-height:1.7; overflow-wrap:break-word; word-wrap:break-word; }
+.page h1 { font-size:1.6em; margin:14px 0; color:inherit; border-bottom:1px solid currentColor; }
+.page h2 { font-size:1.2em; margin:8px 0; color:inherit; }
+.page p { margin:10px 0; }
+.page .library-nav { background:transparent; border-bottom:1px solid currentColor; padding:0; }
+.page .library-nav a { display:inline-block; margin:0 16px 8px 0; padding:6px 0; border:0; }
+.page a { color:inherit; }
+.device-settings, .library-filter { border-top:1px solid var(--border-color,#aaa); padding:10px 0; }
+.page label { display:block; margin:8px 0; }
+.page input:not([type=hidden]), .page select, .page textarea { display:block; width:100%; box-sizing:border-box; padding:9px; min-height:44px; font:inherit; color:inherit; background:var(--container-bg,#fff); border:1px solid currentColor; border-radius:3px; }
+.page textarea { min-height:90px; }
+.action { display:inline-block; box-sizing:border-box; min-height:44px; padding:8px 14px; margin:4px 8px 4px 0; border:1px solid currentColor; border-radius:3px; background:transparent; color:inherit; text-decoration:none; font:inherit; cursor:pointer; }
+.primary { border-width:2px; font-weight:bold; }
+.script-item { border-top:1px solid var(--border-color,#aaa); padding:14px 0; }
+.script-heading h2 { display:inline; margin-right:12px; }
+.metadata, .maintenance, footer { font-size:.9em; }
+.compatibility, .notice { border-left:3px solid currentColor; padding-left:12px; }
+.page details { margin:10px 0; }
+.page summary { min-height:44px; cursor:pointer; padding-top:8px; }
+.page code { overflow-wrap:anywhere; }
+.sample-article { margin:28px 0; }
+.sample-article p { margin:24px 0; }
+.sample-article svg { display:block; width:100%; max-width:400px; }
+.result-item { border-top:1px solid var(--border-color,#aaa); padding:10px 0; }
+#capability-list dt { font-weight:bold; margin-top:8px; }
+#capability-list dd { margin-left:16px; }
+footer { border-top:1px solid var(--border-color,#aaa); margin-top:24px; padding-top:12px; }
+@media(max-width:480px) { .page { padding:10px; } .page h1 { font-size:1.4em; } .actions .action { margin-right:5px; } }

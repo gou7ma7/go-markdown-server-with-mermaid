@@ -149,6 +149,7 @@ type Server struct {
 	managementNetworks    managementNetworkPolicy
 	managementSessions    map[string]managementSession
 	managementMu          sync.Mutex
+	scriptReportMu        sync.Mutex
 	fileSync              *syncLedger
 	fileSyncRunMu         sync.Mutex
 }
@@ -202,6 +203,8 @@ func (s *Server) Start() error {
 // Handler returns the complete HTTP handler used by the server.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/__scripts", s.securityHeadersMiddleware(s.handleScriptLibrary))
+	mux.HandleFunc("/__scripts/", s.securityHeadersMiddleware(s.handleScriptLibrary))
 	mux.HandleFunc("/__diag", s.diagnosticHeadersMiddleware(s.handleDiagnosticRedirect))
 	mux.HandleFunc("/__diag/meta.json", s.diagnosticHeadersMiddleware(s.handleDiagnosticMeta))
 	mux.HandleFunc("/__diag/ping", s.diagnosticHeadersMiddleware(s.handleDiagnosticPing))

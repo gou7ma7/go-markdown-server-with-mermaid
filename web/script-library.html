@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .Test}}{{.Selected.Name}} · 测试{{else}}我的脚本库{{end}}</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/__scripts/assets/style-v1.css">
+  <script defer src="/__scripts/assets/app-v1.js"></script>
+</head>
+<body>
+<div class="page container" data-test-script="{{if .Test}}{{.Selected.ID}}{{end}}" data-can-report="{{.CanReport}}">
+  <nav class="library-nav" aria-label="脚本库导航"><a href="/">Home</a><a href="/__scripts/">脚本库</a><a href="/__diag/?role=reader_via" id="diagnostic-link">设备检测</a><a href="#test-history">测试记录</a></nav>
+  <h1>{{if .Test}}{{.Selected.Name}} · 测试{{else}}我的脚本库{{end}}</h1>
+  <p class="intro">选择脚本 → 在 Via 中确认安装 → 返回测试 → 保存结果。安装按钮打开标准 .user.js 链接，安装确认由浏览器处理。</p>
+  <section class="device-settings" aria-label="当前设备">
+    <label>设备名称<input id="device-name" maxlength="80" placeholder="例如：我的电纸书"></label>
+    <label>设备类型<select id="device-role"><option value="reader_via">电纸书 Via</option><option value="phone_via">安卓手机 Via</option><option value="desktop">电脑浏览器</option><option value="reader_builtin">电纸书自带浏览器</option></select></label>
+    <label>WebView 版本（选填）<input id="webview-version" maxlength="100" placeholder="Via 设置 → 关于 → 版本"></label>
+  </section>
+  <p id="install-status" class="notice" role="status">安装后请回到本页测试。网页不会把点击安装当成安装成功。</p>
+  <input id="script-csrf" type="hidden" value="{{.CSRF}}">
+  {{if not .Test}}
+  <section class="library-filter"><label>筛选<select id="category-filter"><option value="">全部</option><option>阅读</option><option>导航</option><option>链接</option><option>调试</option></select></label><label>查找<input id="script-search" type="search" placeholder="名称或用途"></label></section>
+  <section id="script-list" aria-label="脚本列表">
+    {{range .Scripts}}<article class="script-item" data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}">
+      <div class="script-heading"><h2>{{.Name}}</h2><span>{{.Category}}</span></div>
+      <p>{{.Description}}</p>
+      <p class="metadata">版本 {{.Version}}{{if .Updated}} · 更新 {{.Updated}}{{end}} · {{.Bytes}} 字节</p>
+      {{if .Grants}}<p class="compatibility">使用 GM 扩展接口，需要在当前 Via 上验证。</p>{{end}}
+      <div class="actions"><a class="action primary" href="{{.SourceURL}}" data-install="{{.ID}}">安装</a><a class="action" href="{{.TestURL}}">测试</a></div>
+      <details><summary>详情与安装链接</summary><p>文件：{{.Filename}}{{if .Author}} · 作者：{{.Author}}{{end}}</p><p>适用规则：{{range .Rules}}<code>{{.}}</code> {{else}}未声明，请在安装确认框中检查{{end}}</p>{{if .Grants}}<p>接口：{{range .Grants}}<code>{{.}}</code> {{end}}</p>{{end}}<p>再次安装前可查看版本和更新日期；本页无法读取浏览器中的全部已安装脚本。</p><input class="source-link" readonly data-source="{{.SourceURL}}" aria-label="脚本安装链接"><a href="{{.SourceURL}}">查看脚本源文件</a></details>
+    </article>{{end}}
+  </section>
+  <p class="maintenance">通过 fnOS 文件管理在 Markdown-reader/content/js_backup 中添加或修改 .js 文件，刷新本页即可更新。当前安装库以本服务的文件为准。</p>
+  {{else}}
+  <section class="test-panel">
+    <p>本次待测版本：{{.Selected.Version}}。请在 Via 的安装确认或脚本设置中核对实际版本；本页只记录库中版本及你的测试结论。</p>
+    <div class="actions"><a class="action primary" href="{{.Selected.SourceURL}}" data-install="{{.Selected.ID}}">安装此脚本</a><button type="button" id="recheck-script" class="action">重新检测</button><button type="button" id="reload-test" class="action">刷新页面</button><a class="action" href="/__diag/?role=reader_via">完整设备诊断</a></div>
+    <p id="script-observation" role="status">正在检查脚本标志……</p>
+    <p>自动检测只检查可见标志，不能证明所有功能正常。位置记忆、置顶、链接处理等请在下面长文中实际操作，再选择结论。</p>
+    <ul><li>切白边：检查左右翻页按钮、字号调整及正文显示。</li><li>阅读进度：滚动长文，检查进度条是否变化。</li><li>位置记忆：停在某一段，刷新后检查位置。</li><li>链接处理：检查测试文字中的 URL 是否变成可点击链接。</li><li>置顶置底：实际点击或长按脚本自己的按钮。</li></ul>
+    <details><summary>当前浏览器 API 可用性</summary><p>这里只检测接口和布局能力，不等同脚本完整兼容；部分接口需要 HTTPS。</p><dl id="capability-list"></dl></details>
+    <form id="script-result-form">
+      <label>测试结论<select id="test-result" required><option value="">请选择实际结果</option><option value="passed">实际使用正常</option><option value="failed">实际使用异常</option><option value="limited">部分可用／条件受限</option><option value="untested">尚未完成测试</option></select></label>
+      <label>说明（选填）<textarea id="test-note" maxlength="500" placeholder="例如：翻页正常，但字号按钮无效"></textarea></label>
+      <button class="action primary" type="submit">保存测试记录</button><p id="save-status" role="status"></p>
+    </form>
+  </section>
+  <main id="markdown-main-content" class="sample-article">
+    <h2>阅读测试长文</h2><p>链接测试：https://example.com/reading-test 。此文字初始不是链接，可用来观察链接脚本的效果。</p>
+    <svg viewBox="0 0 260 70" role="img" aria-label="基础 SVG 方框与连线"><rect x="5" y="10" width="90" height="45" fill="none" stroke="currentColor"></rect><text x="20" y="38" fill="currentColor">正文</text><path d="M100 32 H160 L150 25 M160 32 L150 39" fill="none" stroke="currentColor"></path><rect x="165" y="10" width="90" height="45" fill="none" stroke="currentColor"></rect><text x="180" y="38" fill="currentColor">翻页</text></svg>
+    {{range .Paragraphs}}<p><strong>第 {{.}} 段。</strong>这是用于电纸书和手机的阅读测试文字。请使用已安装脚本的翻页、进度、置顶或字号按钮，观察正文是否正常显示。浏览器支持某个接口，只代表具备基础条件；最终效果需要实际操作确认。你可以记住当前段落，再刷新页面检查位置记忆。</p>{{end}}
+    <p>长文结束。完成后返回上方选择测试结论。</p><a class="action" href="#script-result-form">返回记录区域</a>
+  </main>
+  {{end}}
+  <section id="test-history"><h2>测试记录</h2><p>记录按设备、脚本版本和时间保存，容器重启后仍保留。这里只展示当前服务的最近记录。</p><button id="refresh-history" class="action" type="button">刷新记录</button><div id="history-list">正在读取……</div></section>
+  <footer><p>Via Android 使用系统 WebView。页面可以检测能力，但无法可靠读取系统 WebView 提供程序；真实实现和版本以 Via“关于”页面为准。</p><a href="https://github.com/tuyafeng/Via/blob/master/README_zh_CN.md">Via 作者说明</a></footer>
+</div>
+</body>
+</html>

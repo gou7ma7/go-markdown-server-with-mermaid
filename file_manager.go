@@ -193,7 +193,7 @@ func cleanContentPath(value string, rootOK bool) (string, error) {
 		}
 	}
 	first := strings.Split(value, "/")[0]
-	if first == "api" || first == "assets" || first == "manage" || first == "raw" || first == "__diag" {
+	if first == "api" || first == "assets" || first == "manage" || first == "raw" || first == "__diag" || first == "__scripts" {
 		return "", errors.New("reserved path")
 	}
 	return value, nil

@@ -273,6 +273,32 @@ does not bypass the deployment HTTP Basic or CloudFront origin guard.
 As in the upstream project, an unknown Markdown route falls back to
 `content/index.md` when that file exists.
 
+## Personal Via script library
+
+`/__scripts/` lists the top-level `.js` files in `content/js_backup`, plus a small
+reader injection probe. Userscript metadata supplies names, versions, website
+rules and grants. Maintain files through the existing NAS file manager. The
+reading toolbar and `/__diag/` link to the library; article title styling stays
+unchanged. The library does not execute stored script bodies.
+
+Install links end in `.user.js` so Via can offer its native install confirmation.
+If a Via version displays source instead, the same URL can be imported through
+its script settings. Native installation must be checked on the actual Android
+device; opening a link is not reported as successful installation. Source is
+served as exact UTF-8 plain text with `nosniff`, and symlink paths are rejected.
+
+Each script has a long-reading test page with manual instructions, API availability
+checks, an optional DOM marker and links to the full diagnostics. User-confirmed
+results are saved in `.script-tests.json` (up to 100 entries), including device
+label, script version/hash and optional WebView version. The hidden store survives
+container recreation and is not an article or synchronized document. Writes use
+the existing management authorization and CSRF checks; corrupt history is not
+overwritten. No GPS, camera, microphone or browser account data is collected.
+
+This first version uses scripts present on the current service. Existing document
+sync does not include `.js`; enabling the same catalog on the AWS replica requires
+separate resource/sync support rather than assuming NAS scripts are already there.
+
 ## Folder visibility filter
 
 Directory navigation hides `js_backup`, `images`, `lost+found`, and all folders
