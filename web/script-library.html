@@ -18,17 +18,6 @@
       {{range .Scripts}}<tr data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}"><td><a href="#script-{{.ID}}">{{.Name}}</a></td><td><a href="{{.SourceURL}}" data-install="{{.ID}}" aria-label="安装 {{.Name}}">安装</a></td><td><a href="{{.TestURL}}" aria-label="测试 {{.Name}}">测试</a></td></tr>{{end}}
     </tbody></table>
   </section>
-  <details id="script-recommendations" class="script-recommendations"><summary>待选推荐（仅介绍，未加入安装库）</summary>
-    <p>以下按电纸书用途整理，尚未在你的 Via 上验证。链接只打开作者介绍，本服务不会下载或安装它们。</p>
-    <ul>
-      <li><a href="https://github.com/hoothin/UserScripts/tree/master/Pagetual">东方永页机（Pagetual）</a>：自动拼接下一页，适合分页文章。建议先只在常读网站启用，并限制连续加载页数；需要验证 Via 的 GM 接口。</li>
-      <li><a href="https://immersivetranslate.com/zh-Hans/docs/installation/">沉浸式翻译（油猴版）</a>：英文文章双语对照。官方提供脚本版，建议按需翻译；翻译需要联网，段落增加也会增加翻页次数。</li>
-      <li><a href="https://greasyfork.org/zh-CN/scripts/565972">eInk 阅读优化脚本</a>：取消平滑滚动、点击翻页和正文提取。功能与现有切白边脚本重叠，应择一测试，避免两套翻页同时响应；作者的“无残影”介绍不等于能控制硬件刷新。</li>
-      <li><a href="https://greasyfork.org/zh-CN/scripts/377230">通用阅读器</a>：统一正文排版，提供无动画翻页。作者说明已基本停止维护，作为备用参考。</li>
-    </ul>
-    <p>我的优先建议：先保留现有切白边和位置记忆，再按需要试东方永页机或英文翻译。后续可补充轻量的黑白配色、禁用动效和按需目录；不必再叠加一套全局翻页脚本。</p>
-    <p>CSDNGreener 的作者兼容性说明排除了 Android/iOS，所以不列为 Via 首选。网页广告优先使用 Via 自带的规则订阅。</p>
-  </details>
   {{end}}
   <p class="intro">选择脚本 → 在 Via 中确认安装 → 返回测试 → 保存结果。安装按钮打开标准 .user.js 链接，安装确认由浏览器处理。</p>
   <section class="device-settings" aria-label="当前设备">

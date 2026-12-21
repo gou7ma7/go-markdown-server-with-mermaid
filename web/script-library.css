@@ -13,7 +13,6 @@ body { margin:0; }
 .page .script-overview th { padding:6px 8px; font-size:.9em; }
 .script-overview td a { display:block; min-height:44px; box-sizing:border-box; padding:8px; line-height:1.4; }
 .script-overview td:nth-child(n+2), .script-overview th:nth-child(n+2) { text-align:center; }
-.script-recommendations li { margin:12px 0 12px 22px; }
 .device-settings, .library-filter { border-top:1px solid var(--border-color,#aaa); padding:10px 0; }
 .page label { display:block; margin:8px 0; }
 .page input:not([type=hidden]), .page select, .page textarea { display:block; width:100%; box-sizing:border-box; padding:9px; min-height:44px; font:inherit; color:inherit; background:var(--container-bg,#fff); border:1px solid currentColor; border-radius:3px; }
