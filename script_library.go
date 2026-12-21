@@ -35,6 +35,8 @@ var scriptInjectionProbe []byte
 
 type libraryScript struct {
 	ID, Filename, Name, Description, Version, Author, Category, Updated, SHA256, SourceURL, TestURL string
+	StoragePath                                                                                     string
+	Removable                                                                                       bool
 	Rules, Grants                                                                                   []string
 	Bytes                                                                                           int
 	Modified                                                                                        int64
@@ -164,6 +166,7 @@ func (s *Server) libraryScripts(r *http.Request) ([]libraryScript, error) {
 			continue
 		}
 		item := describeLibraryScript(entry.Name(), code, info.ModTime())
+		item.StoragePath, item.Removable = config.Directory+"/"+entry.Name(), true
 		if category, ok := config.Categories[entry.Name()]; ok {
 			item.Category = category
 		}
@@ -181,10 +184,20 @@ func (s *Server) libraryScripts(r *http.Request) ([]libraryScript, error) {
 	}
 	probe := describeLibraryScript("script-injection-probe.user.js", code, time.Time{})
 	probe.ID, probe.Category = "reader-probe", "调试"
+	probe.StoragePath = "内置于服务程序"
 	probe.SourceURL = scriptLibraryPrefix + "source/reader-probe.user.js"
 	probe.TestURL = scriptLibraryPrefix + "test?script=reader-probe"
 	items = append(items, probe)
 	return items, nil
+}
+
+func (s *Server) isLibraryScriptPath(relative string) bool {
+	config, err := s.loadScriptLibraryConfig()
+	if err != nil || !strings.HasPrefix(relative, config.Directory+"/") {
+		return false
+	}
+	name := strings.TrimPrefix(relative, config.Directory+"/")
+	return name != "" && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "/\\") && strings.EqualFold(filepath.Ext(name), ".js")
 }
 
 func findLibraryScript(items []libraryScript, id string) (libraryScript, bool) {
@@ -214,6 +227,10 @@ func (s *Server) handleScriptLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "reports" {
 		s.handleScriptTestReports(w, r)
+		return
+	}
+	if route == "delete" {
+		s.handleScriptLibraryDelete(w, r)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -292,6 +309,52 @@ func (s *Server) handleScriptLibrary(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		_ = t.Execute(w, data)
 	}
+}
+
+func (s *Server) handleScriptLibraryDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Method not allowed", 405)
+		return
+	}
+	if !s.managementAuthenticated(w, r) {
+		http.Error(w, "请使用内网入口或管理账号删除库文件", 401)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if r.ParseForm() != nil {
+		http.Error(w, "Invalid request", 400)
+		return
+	}
+	if !validCSRF(r, r.PostForm.Get("csrf")) {
+		http.Error(w, "请刷新页面后重试", 403)
+		return
+	}
+	s.apiWriteMu.Lock()
+	defer s.apiWriteMu.Unlock()
+	items, err := s.libraryScripts(r)
+	if err != nil {
+		http.Error(w, "脚本目录不可用，未删除文件", 503)
+		return
+	}
+	item, ok := findLibraryScript(items, r.PostForm.Get("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if !item.Removable || !s.isLibraryScriptPath(item.StoragePath) {
+		http.Error(w, "内置测试脚本不能从库中删除；可在 Via 中卸载", 400)
+		return
+	}
+	if r.PostForm.Get("sha256") != item.SHA256 {
+		http.Error(w, "脚本文件已改变，请刷新后再删除", 409)
+		return
+	}
+	if _, err = s.moveToTrash(item.StoragePath); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	http.Redirect(w, r, scriptLibraryPrefix+"?deleted=1", 303)
 }
 
 func (s *Server) loadScriptTestReports() ([]scriptTestReport, error) {

@@ -10,16 +10,18 @@
 </head>
 <body>
 <div class="page container" data-test-script="{{if .Test}}{{.Selected.ID}}{{end}}" data-can-report="{{.CanReport}}">
-  <nav class="library-nav" aria-label="脚本库导航"><a href="/">Home</a><a href="/__scripts/">脚本库</a><a href="/__diag/?role=reader_via" id="diagnostic-link">设备检测</a><a href="#test-history">测试记录</a></nav>
+  <nav class="library-nav" aria-label="脚本库导航"><a href="/">Home</a><a href="/__scripts/">脚本库</a><a href="/__diag/?role=reader_via" id="diagnostic-link">设备检测</a><a href="#via-uninstall">卸载说明</a><a href="/manage/trash">回收站</a><a href="#test-history">测试记录</a></nav>
   <h1>{{if .Test}}{{.Selected.Name}} · 测试{{else}}我的脚本库{{end}}</h1>
+  <p id="library-action-status" role="status"></p>
   {{if not .Test}}
   <section id="script-overview" aria-label="脚本总表">
-    <table class="script-overview"><colgroup><col><col class="overview-action"><col class="overview-action"></colgroup><thead><tr><th scope="col">脚本总表</th><th scope="col">安装</th><th scope="col">测试</th></tr></thead><tbody>
-      {{range .Scripts}}<tr data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}"><td><a href="#script-{{.ID}}">{{.Name}}</a></td><td><a href="{{.SourceURL}}" data-install="{{.ID}}" aria-label="安装 {{.Name}}">安装</a></td><td><a href="{{.TestURL}}" aria-label="测试 {{.Name}}">测试</a></td></tr>{{end}}
+    <table class="script-overview"><colgroup><col><col class="overview-action"><col class="overview-action"><col class="overview-action"></colgroup><thead><tr><th scope="col">脚本总表</th><th scope="col">安装</th><th scope="col">测试</th><th scope="col">删除</th></tr></thead><tbody>
+      {{range .Scripts}}<tr data-category="{{.Category}}" data-search="{{.Name}} {{.Description}}"><td><a href="#script-{{.ID}}">{{.Name}}</a></td><td><a href="{{.SourceURL}}" data-install="{{.ID}}" aria-label="安装 {{.Name}}">安装</a></td><td><a href="{{.TestURL}}" aria-label="测试 {{.Name}}">测试</a></td><td>{{if .Removable}}{{if $.CanReport}}<form method="post" action="/__scripts/delete" data-delete-library="{{.Name}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="sha256" value="{{.SHA256}}"><button type="submit" aria-label="删除库文件 {{.Name}}">删除</button></form>{{else}}需登录{{end}}{{else}}内置{{end}}</td></tr>{{end}}
     </tbody></table>
   </section>
   {{end}}
   <p class="intro">选择脚本 → 在 Via 中确认安装 → 返回测试 → 保存结果。安装按钮打开标准 .user.js 链接，安装确认由浏览器处理。</p>
+  <details><summary>原文件存在哪里？删除与卸载有什么区别？</summary><p>脚本正文是脚本目录里的独立 .js 文件，默认目录为 content/js_backup；具体相对路径显示在每个脚本详情中。.script-library.json 只配置目录和分类，.script-tests.json 保存测试记录。</p><p>“删除库文件”将原文件移入本服务回收站，可恢复；设备上已经安装的副本仍由 Via 管理。服务内置的注入测试脚本没有独立 NAS 原文件。</p></details>
   <section class="device-settings" aria-label="当前设备">
     <label>设备名称<input id="device-name" maxlength="80" placeholder="例如：我的电纸书"></label>
     <label>设备类型<select id="device-role"><option value="reader_via">电纸书 Via</option><option value="phone_via">安卓手机 Via</option><option value="desktop">电脑浏览器</option><option value="reader_builtin">电纸书自带浏览器</option></select></label>
@@ -36,14 +38,17 @@
       <p class="metadata">版本 {{.Version}}{{if .Updated}} · 更新 {{.Updated}}{{end}} · {{.Bytes}} 字节</p>
       {{if .Grants}}<p class="compatibility">使用 GM 扩展接口，需要在当前 Via 上验证。</p>{{end}}
       <div class="actions"><a class="action primary" href="{{.SourceURL}}" data-install="{{.ID}}">安装</a><a class="action" href="{{.TestURL}}">测试</a><a class="action" href="#script-overview">返回总表</a></div>
-      <details><summary>详情与安装链接</summary><p>文件：{{.Filename}}{{if .Author}} · 作者：{{.Author}}{{end}}</p><p>适用规则：{{range .Rules}}<code>{{.}}</code> {{else}}未声明，请在安装确认框中检查{{end}}</p>{{if .Grants}}<p>接口：{{range .Grants}}<code>{{.}}</code> {{end}}</p>{{end}}<p>再次安装前可查看版本和更新日期；本页无法读取浏览器中的全部已安装脚本。</p><input class="source-link" readonly data-source="{{.SourceURL}}" aria-label="脚本安装链接"><a href="{{.SourceURL}}">查看脚本源文件</a></details>
+      {{if and .Removable $.CanReport}}<form class="library-delete-form" method="post" action="/__scripts/delete" data-delete-library="{{.Name}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="sha256" value="{{.SHA256}}"><button class="action" type="submit">删除库文件</button></form>{{end}}
+      <details><summary>详情与安装链接</summary><p>原文件：{{.StoragePath}}{{if .Author}} · 作者：{{.Author}}{{end}}</p><p>适用规则：{{range .Rules}}<code>{{.}}</code> {{else}}未声明，请在安装确认框中检查{{end}}</p>{{if .Grants}}<p>接口：{{range .Grants}}<code>{{.}}</code> {{end}}</p>{{end}}<p>再次安装前可查看版本和更新日期；本页无法读取浏览器中的全部已安装脚本。</p><input class="source-link" readonly data-source="{{.SourceURL}}" aria-label="脚本安装链接"><a href="{{.SourceURL}}">查看脚本源文件</a></details>
     </article>{{end}}
   </section>
   <p class="maintenance">通过文件管理在已配置的脚本目录中添加或修改 .js 文件，刷新本页即可更新。</p>
   {{else}}
   <section class="test-panel">
     <p>本次待测版本：{{.Selected.Version}}。请在 Via 的安装确认或脚本设置中核对实际版本；本页只记录库中版本及你的测试结论。</p>
+    <p>原文件：{{.Selected.StoragePath}}</p>
     <div class="actions"><a class="action primary" href="{{.Selected.SourceURL}}" data-install="{{.Selected.ID}}">安装此脚本</a><button type="button" id="recheck-script" class="action">重新检测</button><button type="button" id="reload-test" class="action">刷新页面</button><a class="action" href="/__diag/?role=reader_via">完整设备诊断</a></div>
+    {{if and .Selected.Removable .CanReport}}<form class="library-delete-form" method="post" action="/__scripts/delete" data-delete-library="{{.Selected.Name}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="id" value="{{.Selected.ID}}"><input type="hidden" name="sha256" value="{{.Selected.SHA256}}"><button class="action" type="submit">删除库文件</button></form>{{end}}
     <p id="script-observation" role="status">正在检查脚本标志……</p>
     <p>自动检测只检查可见标志，不能证明所有功能正常。位置记忆、置顶、链接处理等请在下面长文中实际操作，再选择结论。</p>
     <ul><li>切白边：检查左右翻页按钮、字号调整及正文显示。</li><li>阅读进度：滚动长文，检查进度条是否变化。</li><li>位置记忆：停在某一段，刷新后检查位置。</li><li>链接处理：检查测试文字中的 URL 是否变成可点击链接。</li><li>置顶置底：实际点击或长按脚本自己的按钮。</li></ul>
@@ -61,6 +66,7 @@
     <p>长文结束。完成后返回上方选择测试结论。</p><a class="action" href="#script-result-form">返回记录区域</a>
   </main>
   {{end}}
+  <section id="via-uninstall"><h2>在 Via 中卸载</h2><p>打开 Via 菜单 → 设置 → 脚本，找到不需要的脚本，禁用或删除。不同版本的入口位置可能略有差异。</p><p>删除库文件不会卸载设备副本；在 Via 中卸载也不会删除 NAS 原文件。卸载后返回测试页并刷新，再检查脚本效果是否消失。</p><a class="action" href="/__scripts/">返回脚本库</a><a class="action" href="/manage/trash">恢复已删除的库文件</a></section>
   <section id="test-history"><h2>测试记录</h2><p>记录按设备、脚本版本和时间保存，容器重启后仍保留。这里只展示当前服务的最近记录。</p><button id="refresh-history" class="action" type="button">刷新记录</button><div id="history-list">正在读取……</div></section>
   <footer><p>Via Android 使用系统 WebView。页面可以检测能力，但无法可靠读取系统 WebView 提供程序；真实实现和版本以 Via“关于”页面为准。</p><a href="https://github.com/tuyafeng/Via/blob/master/README_zh_CN.md">Via 作者说明</a></footer>
 </div>

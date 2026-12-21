@@ -633,7 +633,7 @@ func (s *Server) moveToTrash(relative string) (trashRecord, error) {
 	if err != nil {
 		return record, errors.New("文件已不存在")
 	}
-	if !info.IsDir() && !supportedFile(file) {
+	if !info.IsDir() && !supportedFile(file) && !(info.Mode().IsRegular() && s.isLibraryScriptPath(relative)) {
 		return record, errors.New("此文件不允许删除")
 	}
 	id, err := randomID()

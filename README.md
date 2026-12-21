@@ -286,6 +286,14 @@ The compact table at the top links directly to each script's details, installati
 and test page; each detail card links back to the table. Search/category filters
 apply to both views so small-screen users need fewer page turns.
 
+The overview, detail cards and test pages can move a library source file into the
+existing application trash, where it can be restored. Deletion requires management
+authorization, CSRF and the current source checksum; the built-in probe cannot be
+deleted. Each entry shows its actual relative storage path. Configuration stores
+directory/category settings, while independent `.js` files store script bodies.
+Installed device copies remain under Via's control. The uninstall guide points to
+Via's Settings → Scripts; no unverified internal navigation scheme is used.
+
 Put `.script-library.json` in the persistent content directory to select a script
 directory and override categories by exact filename. It is reread on each request;
 editing it through the NAS file manager needs only a page refresh. See

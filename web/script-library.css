@@ -12,6 +12,8 @@ body { margin:0; }
 .page .script-overview th, .page .script-overview td { padding:0; border:1px solid var(--border-color,#aaa); background:transparent; text-align:left; vertical-align:middle; }
 .page .script-overview th { padding:6px 8px; font-size:.9em; }
 .script-overview td a { display:block; min-height:44px; box-sizing:border-box; padding:8px; line-height:1.4; }
+.script-overview td button { display:block; width:100%; min-height:44px; padding:8px 0; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.library-delete-form { display:inline-block; }
 .script-overview td:nth-child(n+2), .script-overview th:nth-child(n+2) { text-align:center; }
 .device-settings, .library-filter { border-top:1px solid var(--border-color,#aaa); padding:10px 0; }
 .page label { display:block; margin:8px 0; }

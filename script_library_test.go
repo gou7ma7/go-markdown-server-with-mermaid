@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,124 @@ func libraryServer(t *testing.T) *Server {
 	}
 	writeContentFile(t, s.contentDir, "js_backup/reader.js", "// ==UserScript==\n// @name English\n// @name:zh-CN 阅读测试\n// @version 2.0\n// @match *://*/*\n// @grant GM_getValue\n// ==/UserScript==\n(function(){window.reader=true;})();")
 	return s
+}
+
+func libraryDeleteRequest(s *Server, form url.Values, csrf *http.Cookie, remote, origin string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/__scripts/delete", strings.NewReader(form.Encode()))
+	r.RemoteAddr, r.Host = remote, "192.168.31.214:8090"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if origin != "" {
+		r.Header.Set("Origin", origin)
+	}
+	if csrf != nil {
+		r.AddCookie(csrf)
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	return w
+}
+
+func TestLibraryDeleteRequiresAuthorizationCSRFAndCurrentSource(t *testing.T) {
+	s := libraryServer(t)
+	items, err := s.libraryScripts(libraryCatalogRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := items[0]
+	if !item.Removable || item.StoragePath != "js_backup/reader.js" || items[1].Removable {
+		t.Fatal("incorrect source storage metadata")
+	}
+	page := libraryRequest(s, "GET", "/__scripts/", "", nil)
+	var csrf *http.Cookie
+	for _, cookie := range page.Result().Cookies() {
+		if cookie.Name == csrfCookie {
+			csrf = cookie
+		}
+	}
+	if csrf == nil {
+		t.Fatal("missing CSRF cookie")
+	}
+	if !strings.Contains(page.Body.String(), "删除库文件") || !strings.Contains(page.Body.String(), "在 Via 中卸载") {
+		t.Fatal("missing script management UI")
+	}
+	form := url.Values{"id": {item.ID}, "sha256": {item.SHA256}, "csrf": {csrf.Value}}
+	if libraryDeleteRequest(s, form, csrf, "203.0.113.1:2345", "").Code != 401 {
+		t.Fatal("unauthorized deletion accepted")
+	}
+	if libraryDeleteRequest(s, form, nil, "192.168.31.20:2345", "").Code != 403 {
+		t.Fatal("missing CSRF accepted")
+	}
+	if libraryDeleteRequest(s, form, csrf, "192.168.31.20:2345", "https://attacker.example").Code != 403 {
+		t.Fatal("cross-origin deletion accepted")
+	}
+	form.Set("sha256", strings.Repeat("0", 64))
+	if libraryDeleteRequest(s, form, csrf, "192.168.31.20:2345", "").Code != 409 {
+		t.Fatal("stale source deleted")
+	}
+	form.Set("id", "reader-probe")
+	form.Set("sha256", items[1].SHA256)
+	if libraryDeleteRequest(s, form, csrf, "192.168.31.20:2345", "").Code != 400 {
+		t.Fatal("built-in probe deletion accepted")
+	}
+	form.Set("id", "../reader.js")
+	if libraryDeleteRequest(s, form, csrf, "192.168.31.20:2345", "").Code != 404 {
+		t.Fatal("invalid source ID accepted")
+	}
+	form.Set("id", item.ID)
+	form.Set("sha256", item.SHA256)
+	w := libraryDeleteRequest(s, form, csrf, "192.168.31.20:2345", "")
+	if w.Code != 303 || w.Header().Get("Location") != "/__scripts/?deleted=1" {
+		t.Fatal("source deletion failed", w.Code)
+	}
+	if _, err := os.Stat(filepath.Join(s.contentDir, item.StoragePath)); !os.IsNotExist(err) {
+		t.Fatal("source still exists")
+	}
+	if libraryRequest(s, "GET", item.SourceURL, "", nil).Code != 404 {
+		t.Fatal("deleted source remains served")
+	}
+	entries, err := os.ReadDir(filepath.Join(s.contentDir, ".trash"))
+	if err != nil || len(entries) != 1 {
+		t.Fatal("missing source recovery entry")
+	}
+	if s.cleanupSyncTrashLocked(map[string]string{}) != 0 {
+		t.Fatal("document sync cleared a script recovery entry")
+	}
+	if err := s.restoreFromTrash(entries[0].Name()); err != nil {
+		t.Fatal(err)
+	}
+	if libraryRequest(s, "GET", item.SourceURL, "", nil).Body.String() != string(item.Code) {
+		t.Fatal("source restore did not preserve bytes")
+	}
+	if libraryRequest(s, "GET", "/__scripts/delete", "", nil).Code != 405 {
+		t.Fatal("GET can delete sources")
+	}
+}
+
+func TestLibraryDeleteRespectsConfiguredDirectory(t *testing.T) {
+	s := libraryServer(t)
+	writeContentFile(t, s.contentDir, ".script-library.json", `{"directory":"scripts/sub"}`)
+	writeContentFile(t, s.contentDir, "scripts/sub/中文.user.js", "// ==UserScript==\n// @name 中文脚本\n// ==/UserScript==\nvoid 0;")
+	items, err := s.libraryScripts(libraryCatalogRequest())
+	if err != nil || len(items) != 2 {
+		t.Fatal("configured catalog unavailable")
+	}
+	item := items[0]
+	if item.StoragePath != "scripts/sub/中文.user.js" || !s.isLibraryScriptPath(item.StoragePath) {
+		t.Fatal("configured source path ignored")
+	}
+	if s.isLibraryScriptPath("js_backup/reader.js") || s.isLibraryScriptPath("scripts/sub/nested/reader.js") || s.isLibraryScriptPath("scripts/sub/../other.js") {
+		t.Fatal("source deletion expanded beyond configured directory")
+	}
+	if _, err = s.moveToTrash("js_backup/reader.js"); err == nil {
+		t.Fatal("unconfigured JavaScript can be deleted")
+	}
+	record, err := s.moveToTrash(item.StoragePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.restoreFromTrash(record.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func libraryCatalogRequest() *http.Request {

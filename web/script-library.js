@@ -9,6 +9,11 @@
   var labels = { supported:'可用', unsupported:'未检测到', restricted:'调用受限', https_required:'需 HTTPS 再测' };
   function byID(id) { return document.getElementById(id); }
   function text(node, value) { if (node) node.textContent = value; }
+  if (/(?:^|[?&])deleted=1(?:&|$)/.test(location.search)) text(byID('library-action-status'), '库文件已移入回收站。设备上的副本请在 Via 中卸载。');
+  var deleteForms = document.querySelectorAll('[data-delete-library]');
+  for (var d=0; d<deleteForms.length; d++) deleteForms[d].addEventListener('submit', function (event) {
+    if (!window.confirm('将“' + this.getAttribute('data-delete-library') + '”的库文件移入回收站？\n设备上已安装的副本不会卸载，需要在 Via 设置 → 脚本中删除。')) event.preventDefault();
+  });
   function xhr(method, url, body, done) {
     var request = new XMLHttpRequest();
     var finished = false;
