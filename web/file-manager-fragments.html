@@ -1,0 +1,21 @@
+{{define "folder"}}<h1>新建文件夹</h1><form method="post" action="/manage/folder"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="directory" value="{{.Directory}}"><input type="hidden" name="return" value="{{.Return}}"><label>文件夹名称<input name="name" required maxlength="150"></label><button class="manager-button" type="submit">创建</button></form>{{end}}
+
+{{define "image"}}<h1>{{.Title}}</h1><div class="file-sharing"><button type="button" class="manager-button" data-copy-link>复制链接</button><a href="{{.URL}}">打开原图</a><input class="share-link" aria-label="分享链接" readonly hidden></div><img class="standalone-image" src="{{.URL}}" alt="{{.Title}}">{{end}}
+
+{{define "text"}}<h1>{{.Title}}</h1><pre class="plain-text">{{.Text}}</pre>{{end}}
+
+{{define "trash"}}<h1>回收站</h1>{{if not .Records}}<p>回收站为空</p>{{end}}{{$csrf := .CSRF}}{{range .Records}}<div class="trash-entry"><span>{{.Path}}</span><form method="post" action="/manage/restore"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="return" value="/manage/trash"><button class="manager-button" type="submit">恢复</button></form></div>{{end}}{{end}}
+
+{{define "sync"}}<h1>同步设置</h1><p>节点：{{.Role}}；状态：{{.Status}}</p><p>{{.Message}}</p>
+<p>网页/API 新增、修改、删除或恢复后排队同步；fnOS 文件操作点击刷新后发现。定时对齐也会扫描文件。</p>
+{{if .PeriodicMinutes}}<p>周期对齐：每 {{.PeriodicMinutes}} 分钟一次，仅在云端在线时执行。</p>{{end}}
+<p>白天自动同步保留回收站；夜间或手动完整对齐后清理已确认项目。</p>
+{{if .Queued}}<p>本地变更已排队，云端离线时等待下一可用时段。</p>{{end}}
+{{if .NextRetry}}<p>下次重试（UTC）：{{.NextRetry}}</p>{{end}}
+<p>最近成功（UTC）：{{.LastSuccess}}；待同步：{{.PendingCount}}；冲突：{{.ConflictCount}}</p>
+{{if .Preview}}<ul>{{range .Preview}}<li>{{.Direction}} · {{.Operation}} · {{.Path}}</li>{{end}}</ul>{{end}}
+{{if .ConflictPaths}}<p>待处理冲突：</p><ul>{{range .ConflictPaths}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<form method="post" action="/manage/sync-preview"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="manager-button">预览同步</button></form>
+<form method="post" action="/manage/sync-run"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="manager-button">立即对齐</button></form>
+<form method="post" action="/manage/sync-settings"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="return" value="/manage/sync"><label>夜间时间<input type="time" name="time" value="{{.Schedule}}"></label><label>时区<input name="timezone" value="{{.Timezone}}"></label><label><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}>启用夜间对齐</label><button class="manager-button">保存设置</button></form>
+{{if .ConflictCount}}<p>冲突版本保存在文档目录的 .sync-conflicts 下。可在 fnOS 下载查看，确认后通过原上传/覆盖功能处理。</p>{{end}}{{end}}

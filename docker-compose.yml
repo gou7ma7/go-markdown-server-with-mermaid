@@ -1,19 +1,25 @@
 services:
-  go-markdown-server:
+  md-reader:
     build:
-      context: .
+      context: ${READER_SOURCE_DIR:-.}
       dockerfile: Dockerfile
-    image: go-markdown-server-with-mermaid:local
-    container_name: go-markdown-server-with-mermaid
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./content:/content
-    environment:
-      - PORT=8080
-      - CONTENT_DIR=/content
-      # - HTTP_SECURITY_HEADERS=disable  # Set to "disable" to turn off security headers
+    image: ${READER_IMAGE:-go-markdown-server-with-mermaid:local}
+    container_name: md-reader
     restart: unless-stopped
-    # Security: Set security options
-    security_opt:
-      - no-new-privileges:true
+    network_mode: bridge
+    ports:
+      - "${READER_PORT:-8090}:8080"
+    env_file:
+      - ${READER_RUNTIME_ENV:-.runtime.env}
+    volumes:
+      - type: bind
+        source: ${CONTENT_HOST_DIR:?Set the persistent document directory}
+        target: /content
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MANAGEMENT_ACCOUNTS_HOST_FILE:?Set the private management accounts file}
+        target: /run/management-users.json
+        read_only: true
+        bind:
+          create_host_path: false

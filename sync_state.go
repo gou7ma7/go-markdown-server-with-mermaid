@@ -41,28 +41,31 @@ type syncJob struct {
 	NextRetry     string       `json:"nextRetryUtc,omitempty"`
 }
 type syncLedger struct {
-	InFlight        map[string]syncIntent          `json:"inFlight,omitempty"`
-	Requests        map[string]string              `json:"requestHashes,omitempty"`
-	Schema          int                            `json:"schema"`
-	Node            string                         `json:"node"`
-	Role            string                         `json:"role"`
-	Storage         string                         `json:"storage"`
-	Cursor          int64                          `json:"cursor"`
-	Items           map[string]syncItem            `json:"items"`
-	Applied         map[string]string              `json:"appliedOperations"`
-	Acks            map[string]syncAck             `json:"acknowledgedBatches"`
-	Peers           map[string]map[string]syncItem `json:"peers"`
-	Schedule        string                         `json:"nightTime,omitempty"`
-	Timezone        string                         `json:"timezone"`
-	Enabled         bool                           `json:"nightEnabled"`
-	LastNight       string                         `json:"lastNight,omitempty"`
-	NightAttemptDay string                         `json:"nightAttemptDay,omitempty"`
-	RetryNotBefore  string                         `json:"retryNotBeforeUtc,omitempty"`
-	RetrySync       bool                           `json:"retrySync,omitempty"`
-	RetryEnforced   bool                           `json:"retryEnforced,omitempty"`
-	LastJob         syncJob                        `json:"lastJob"`
-	LastSuccess     string                         `json:"lastSuccessUtc,omitempty"`
-	Pending         *syncBatch                     `json:"pendingBatch,omitempty"`
+	LocalSyncRequested uint64                         `json:"localSyncRequested,omitempty"`
+	LocalSyncCompleted uint64                         `json:"localSyncCompleted,omitempty"`
+	LastPeriodic       string                         `json:"lastPeriodicUtc,omitempty"`
+	InFlight           map[string]syncIntent          `json:"inFlight,omitempty"`
+	Requests           map[string]string              `json:"requestHashes,omitempty"`
+	Schema             int                            `json:"schema"`
+	Node               string                         `json:"node"`
+	Role               string                         `json:"role"`
+	Storage            string                         `json:"storage"`
+	Cursor             int64                          `json:"cursor"`
+	Items              map[string]syncItem            `json:"items"`
+	Applied            map[string]string              `json:"appliedOperations"`
+	Acks               map[string]syncAck             `json:"acknowledgedBatches"`
+	Peers              map[string]map[string]syncItem `json:"peers"`
+	Schedule           string                         `json:"nightTime,omitempty"`
+	Timezone           string                         `json:"timezone"`
+	Enabled            bool                           `json:"nightEnabled"`
+	LastNight          string                         `json:"lastNight,omitempty"`
+	NightAttemptDay    string                         `json:"nightAttemptDay,omitempty"`
+	RetryNotBefore     string                         `json:"retryNotBeforeUtc,omitempty"`
+	RetrySync          bool                           `json:"retrySync,omitempty"`
+	RetryEnforced      bool                           `json:"retryEnforced,omitempty"`
+	LastJob            syncJob                        `json:"lastJob"`
+	LastSuccess        string                         `json:"lastSuccessUtc,omitempty"`
+	Pending            *syncBatch                     `json:"pendingBatch,omitempty"`
 }
 type syncIntent struct {
 	Command syncApply `json:"command"`

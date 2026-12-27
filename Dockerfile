@@ -1,11 +1,8 @@
 # Build stage
-FROM golang:1.21-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 # Set working directory
 WORKDIR /app
-
-# Install git (needed for go mod download)
-RUN apk add --no-cache git ca-certificates
 
 # Copy go mod files
 COPY go.mod go.sum ./
@@ -22,6 +19,9 @@ RUN go test ./... && CGO_ENABLED=0 GOOS=linux go build -tags timetzdata -a -inst
 
 # Runtime stage - using scratch for minimal image
 FROM scratch
+
+ARG VCS_REF=unversioned
+LABEL org.opencontainers.image.revision=$VCS_REF
 
 # Copy the statically linked binary
 COPY --from=builder /app/main /main

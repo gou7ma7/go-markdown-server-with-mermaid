@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"html/template"
 	"io"
 	"net/http"
 	"net/url"
@@ -365,8 +363,12 @@ func (s *Server) copyBlobFromPeer(p *syncPeer, item syncItem) error {
 }
 
 func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
+	return s.runFileSyncMode(p, dryRun, true)
+}
+
+func (s *Server) runFileSyncMode(p *syncPeer, dryRun, cleanup bool) error {
 	if !s.fileSyncRunMu.TryLock() {
-		return errors.New("已有同步任务在运行")
+		return errSyncBusy
 	}
 	defer s.fileSyncRunMu.Unlock()
 	s.apiWriteMu.Lock()
@@ -375,6 +377,7 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 		return err
 	}
 	local := s.syncManifestLocked()
+	localRequest := s.fileSync.LocalSyncRequested
 	s.fileSync.RetrySync = !dryRun
 	now := time.Now()
 	ready, err := syncNextAvailability(now)
@@ -433,6 +436,28 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	}
 	if dryRun {
 		s.finishSyncJob("preview", fmt.Sprintf("预计处理 %d 项，%d 项冲突；未写入远端", len(batch.Actions), len(batch.Conflicts)), batch)
+		return nil
+	}
+	// Routine daytime checks need no new acknowledgment batch when both manifests agree.
+	if !cleanup && pending == nil && len(batch.Actions) == 0 && len(batch.Conflicts) == 0 {
+		s.apiWriteMu.Lock()
+		common := map[string]syncItem{}
+		for _, item := range batch.Common {
+			common[item.ID] = item
+		}
+		s.fileSync.Peers[remote.Node] = common
+		if localRequest > s.fileSync.LocalSyncCompleted {
+			s.fileSync.LocalSyncCompleted = localRequest
+		}
+		if interval, e := syncInterval(); e == nil && interval > 0 {
+			s.fileSync.LastPeriodic = utcNow()
+		}
+		err = s.saveSyncLocked()
+		s.apiWriteMu.Unlock()
+		if err != nil {
+			return err
+		}
+		s.finishSyncJob("complete", "双方没有待处理变更", nil)
 		return nil
 	}
 	s.apiWriteMu.Lock()
@@ -553,17 +578,27 @@ func (s *Server) runFileSync(p *syncPeer, dryRun bool) error {
 	if err != nil {
 		return err
 	}
-	if err := p.json("POST", "cleanup", ack, &map[string]int{}); err != nil {
-		s.recordSyncFailure(err, batch)
-		return err
+	if cleanup {
+		if err := p.json("POST", "cleanup", ack, &map[string]int{}); err != nil {
+			s.recordSyncFailure(err, batch)
+			return err
+		}
 	}
 	s.apiWriteMu.Lock()
 	versions := map[string]string{}
 	for _, item := range batch.Common {
 		versions[item.ID] = item.Revision
 	}
-	s.cleanupSyncTrashLocked(versions)
+	if cleanup {
+		s.cleanupSyncTrashLocked(versions)
+	}
 	s.fileSync.Pending = nil
+	if localRequest > s.fileSync.LocalSyncCompleted {
+		s.fileSync.LocalSyncCompleted = localRequest
+	}
+	if interval, e := syncInterval(); e == nil && interval > 0 {
+		s.fileSync.LastPeriodic = utcNow()
+	}
 	err = s.saveSyncLocked()
 	s.apiWriteMu.Unlock()
 	if err != nil {
@@ -640,43 +675,6 @@ func (s *Server) finishSyncJob(status, message string, batch *syncBatch) {
 		s.pruneSyncBlobsLocked(time.Now().Add(-7 * 24 * time.Hour))
 	}
 }
-func (s *Server) runSyncSchedule() {
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		now := time.Now()
-		s.apiWriteMu.Lock()
-		state := s.fileSync
-		run, day := syncScheduleDue(state, now)
-		if !run {
-			s.apiWriteMu.Unlock()
-			continue
-		}
-		// A resumed batch can predate today's scheduled scan. Finish it first.
-		if state.NightAttemptDay == "" && state.Pending == nil && day != "" {
-			state.NightAttemptDay = day
-		}
-		if err := s.saveSyncLocked(); err != nil {
-			s.apiWriteMu.Unlock()
-			continue
-		}
-		s.apiWriteMu.Unlock()
-		peer, err := configuredPeer()
-		if err != nil {
-			s.recordSyncFailure(err, nil)
-			continue
-		}
-		if err := s.runFileSync(peer, false); err == nil {
-			s.apiWriteMu.Lock()
-			if s.fileSync.NightAttemptDay != "" {
-				s.fileSync.LastNight = s.fileSync.NightAttemptDay
-				s.fileSync.NightAttemptDay = ""
-			}
-			_ = s.saveSyncLocked()
-			s.apiWriteMu.Unlock()
-		}
-	}
-}
 func (s *Server) saveSyncSettingsLocked(r *http.Request) error {
 	zone := r.PostForm.Get("timezone")
 	if _, err := time.LoadLocation(zone); err != nil {
@@ -704,11 +702,11 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "挂载或状态文件不可用", 503)
 		return
 	}
-	state := *s.fileSync
-	pendingCount := 0
+	state := s.fileSync
+	view := syncPageView{Role: state.Role, Status: state.LastJob.Status, Message: state.LastJob.Message, NextRetry: state.LastJob.NextRetry, LastSuccess: state.LastSuccess, Schedule: state.Schedule, Timezone: state.Timezone, Enabled: state.Enabled, Queued: state.LocalSyncRequested > state.LocalSyncCompleted, ConflictCount: len(state.LastJob.Conflicts), ConflictPaths: append([]string(nil), state.LastJob.ConflictPaths...)}
 	for _, action := range state.PendingActions() {
 		if !action.Done {
-			pendingCount++
+			view.PendingCount++
 		}
 	}
 	if state.Pending == nil {
@@ -720,55 +718,29 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !known {
-				pendingCount++
+				view.PendingCount++
 			}
 		}
 	}
-	conflictCount := len(state.LastJob.Conflicts)
+	for _, action := range state.LastJob.Preview {
+		direction, operation := "上传", "新增或修改"
+		if action.Target == "local" {
+			direction = "下载"
+		}
+		if action.Command.Item.Deleted {
+			operation = "删除"
+		}
+		view.Preview = append(view.Preview, syncPreviewView{direction, operation, action.Command.Item.Path})
+	}
 	s.apiWriteMu.Unlock()
-	csrf := csrfForPage(w, r)
-	checked := ""
-	if state.Enabled {
-		checked = " checked"
+	if interval, err := syncInterval(); err == nil {
+		view.PeriodicMinutes = int(interval / time.Minute)
 	}
-	escaped := html.EscapeString
-	content := `<h1>同步设置</h1><p>节点：` + escaped(state.Role) + `；状态：` + escaped(state.LastJob.Status) + `</p><p>` + escaped(state.LastJob.Message) + `</p><p>只在刷新、手动同步或夜间任务时扫描，没有文件监听。</p>`
-	if state.LastJob.NextRetry != "" {
-		content += `<p>下次重试（UTC）：` + escaped(state.LastJob.NextRetry) + `</p>`
+	view.CSRF = csrfForPage(w, r)
+	content, err := renderManagerFragment("sync", view)
+	if err != nil {
+		http.Error(w, "Template error", 500)
+		return
 	}
-	content += `<p>最近成功（UTC）：` + escaped(state.LastSuccess) + `；待同步：` + strconv.Itoa(pendingCount) + `；冲突：` + strconv.Itoa(conflictCount) + `</p>`
-	if len(state.LastJob.Preview) > 0 {
-		content += `<ul>`
-		for _, action := range state.LastJob.Preview {
-			direction := "上传"
-			if action.Target == "local" {
-				direction = "下载"
-			}
-			operation := "新增或修改"
-			if action.Command.Item.Deleted {
-				operation = "删除"
-			}
-			content += `<li>` + escaped(direction+" · "+operation+" · "+action.Command.Item.Path) + `</li>`
-		}
-		content += `</ul>`
-	}
-	if len(state.LastJob.ConflictPaths) > 0 {
-		content += `<p>待处理冲突：</p><ul>`
-		for _, path := range state.LastJob.ConflictPaths {
-			content += `<li>` + escaped(path) + `</li>`
-		}
-		content += `</ul>`
-	}
-	for _, action := range []string{"sync-preview", "sync-run"} {
-		label := "预览同步"
-		if action == "sync-run" {
-			label = "立即对齐"
-		}
-		content += `<form method="post" action="/manage/` + action + `"><input type="hidden" name="csrf" value="` + csrf + `"><button class="manager-button">` + label + `</button></form>`
-	}
-	content += `<form method="post" action="/manage/sync-settings"><input type="hidden" name="csrf" value="` + csrf + `"><input type="hidden" name="return" value="/manage/sync"><label>夜间时间<input type="time" name="time" value="` + escaped(state.Schedule) + `"></label><label>时区<input name="timezone" value="` + escaped(state.Timezone) + `"></label><label><input type="checkbox" name="enabled"` + checked + `>启用夜间对齐</label><button class="manager-button">保存设置</button></form>`
-	if len(state.LastJob.Conflicts) > 0 {
-		content += `<p>冲突版本保存在文档目录的 .sync-conflicts 下。可在 fnOS 下载查看，确认后通过原上传/覆盖功能处理。</p>`
-	}
-	s.renderFilePage(w, r, managerPageData{Title: "同步设置", HasContent: true, Content: template.HTML(content), CSRF: csrf, CanManage: true, Return: "/manage/sync"})
+	s.renderFilePage(w, r, managerPageData{Title: "同步设置", HasContent: true, Content: content, CSRF: view.CSRF, CanManage: true, Return: "/manage/sync"})
 }

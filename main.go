@@ -152,6 +152,7 @@ type Server struct {
 	scriptReportMu        sync.Mutex
 	fileSync              *syncLedger
 	fileSyncRunMu         sync.Mutex
+	syncWake              chan struct{}
 }
 
 type navigationItem struct {
@@ -177,6 +178,7 @@ func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool
 		port:                  port,
 		enableSecurityHeaders: enableSecurityHeaders,
 		apiWriteToken:         apiWriteToken,
+		syncWake:              make(chan struct{}, 1),
 	}
 }
 
@@ -580,9 +582,7 @@ type appendDocumentRequest struct {
 	Content string `json:"content"`
 }
 
-// handleDocumentAPI provides a deliberately small write API for Markdown
-// files in the content directory. It accepts only a single .md file name,
-// never a path, so a caller cannot write outside that directory.
+// handleDocumentAPI writes one Markdown file at a validated relative path.
 func (s *Server) handleDocumentAPI(w http.ResponseWriter, r *http.Request) {
 	const prefix = "/api/v1/documents/"
 	endpoint := strings.TrimPrefix(r.URL.Path, prefix)
@@ -596,8 +596,8 @@ func (s *Server) handleDocumentAPI(w http.ResponseWriter, r *http.Request) {
 	if appendMode {
 		fileName = strings.TrimSuffix(endpoint, "/append")
 	}
-	if err := validateDocumentFileName(fileName); err != nil {
-		http.Error(w, "Invalid document filename", http.StatusBadRequest)
+	if err := validateDocumentPath(fileName); err != nil {
+		http.Error(w, "Invalid document path", http.StatusBadRequest)
 		return
 	}
 
@@ -608,6 +608,16 @@ func (s *Server) handleDocumentAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.authorizeWriteAPI(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="Markdown write API"`)
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	file, err := s.resolveContentPath(fileName, false)
+	if err != nil {
+		http.Error(w, "Invalid document path", 400)
+		return
+	}
+	parent, err := os.Stat(filepath.Dir(file))
+	if err != nil || !parent.IsDir() {
+		http.Error(w, "Document directory does not exist", 404)
 		return
 	}
 	if len(r.Header.Get("X-Operation-ID")) > 128 {
@@ -630,11 +640,10 @@ func (s *Server) handleDocumentAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func validateDocumentFileName(fileName string) error {
-	if fileName == "" || filepath.Base(fileName) != fileName ||
-		strings.ContainsAny(fileName, `\\/`) || !strings.HasSuffix(strings.ToLower(fileName), ".md") ||
-		fileName == ".md" || strings.ContainsRune(fileName, 0) {
-		return errors.New("must be one .md filename without a path")
+func validateDocumentPath(fileName string) error {
+	cleaned, err := cleanContentPath(fileName, false)
+	if err != nil || cleaned != fileName || !strings.EqualFold(filepath.Ext(fileName), ".md") {
+		return errors.New("must be a relative .md path")
 	}
 	return nil
 }
@@ -683,6 +692,10 @@ func (s *Server) replaceDocument(w http.ResponseWriter, r *http.Request, fileNam
 		return
 	}
 	s.setDocumentETag(w, fileName)
+	if err := s.queueLocalSyncLocked(); err != nil {
+		http.Error(w, "Document saved; sync queue unavailable", 503)
+		return
+	}
 	writeDocumentAPIJSON(w, http.StatusOK, map[string]string{
 		"file":    fileName,
 		"message": "Document replaced",
@@ -725,7 +738,11 @@ func (s *Server) appendDocument(w http.ResponseWriter, r *http.Request, fileName
 	if !s.checkDocumentCondition(w, r, fileName) {
 		return
 	}
-	filePath := filepath.Join(s.contentDir, fileName)
+	filePath, pathErr := s.resolveContentPath(fileName, false)
+	if pathErr != nil {
+		http.Error(w, "Invalid document path", 400)
+		return
+	}
 	existing, err := os.ReadFile(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -749,6 +766,10 @@ func (s *Server) appendDocument(w http.ResponseWriter, r *http.Request, fileName
 		return
 	}
 	s.setDocumentETag(w, fileName)
+	if err := s.queueLocalSyncLocked(); err != nil {
+		http.Error(w, "Document saved; sync queue unavailable", 503)
+		return
+	}
 	writeDocumentAPIJSON(w, http.StatusOK, map[string]string{
 		"file":    fileName,
 		"message": "Section appended",
@@ -1103,6 +1124,9 @@ func main() {
 
 	server.apiWriteMu.Lock()
 	syncErr := server.refreshSyncLocked()
+	if syncErr == nil {
+		syncErr = server.initializeSyncTriggersLocked(time.Now())
+	}
 	server.apiWriteMu.Unlock()
 	if syncErr != nil {
 		log.Fatal("Document state or storage identity is unavailable")

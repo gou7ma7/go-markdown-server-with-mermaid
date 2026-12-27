@@ -378,7 +378,12 @@ func (s *Server) handleFilePage(w http.ResponseWriter, r *http.Request) {
 		}
 		if imageType(file) != "" {
 			title = filepath.Base(file)
-			content = `<h1>` + stdhtml.EscapeString(title) + `</h1><div class="file-sharing"><button type="button" class="manager-button" data-copy-link>复制链接</button><a href="` + stdhtml.EscapeString("/raw/"+strings.TrimPrefix(escapedRoute(rel), "/")) + `">打开原图</a><input class="share-link" aria-label="分享链接" readonly hidden></div><img class="standalone-image" src="` + stdhtml.EscapeString("/raw/"+strings.TrimPrefix(escapedRoute(rel), "/")) + `" alt="` + stdhtml.EscapeString(title) + `">`
+			fragment, renderErr := renderManagerFragment("image", struct{ Title, URL string }{title, "/raw/" + strings.TrimPrefix(escapedRoute(rel), "/")})
+			if renderErr != nil {
+				http.Error(w, "Template error", 500)
+				return
+			}
+			content = string(fragment)
 		} else {
 			data, readErr := os.ReadFile(file)
 			if readErr != nil {
@@ -390,7 +395,12 @@ func (s *Server) handleFilePage(w http.ResponseWriter, r *http.Request) {
 				content = rewriteImageSources(s.markdownToHTML(data), path.Dir(rel))
 			} else {
 				title = filepath.Base(file)
-				content = "<h1>" + stdhtml.EscapeString(title) + "</h1><pre class=\"plain-text\">" + stdhtml.EscapeString(strings.TrimPrefix(string(data), "\ufeff")) + "</pre>"
+				fragment, renderErr := renderManagerFragment("text", struct{ Title, Text string }{title, strings.TrimPrefix(string(data), "\ufeff")})
+				if renderErr != nil {
+					http.Error(w, "Template error", 500)
+					return
+				}
+				content = string(fragment)
 			}
 		}
 	}
@@ -563,6 +573,10 @@ func (s *Server) handleManagement(w http.ResponseWriter, r *http.Request) {
 	}
 	s.apiWriteMu.Lock()
 	defer s.apiWriteMu.Unlock()
+	before := int64(0)
+	if s.fileSync != nil {
+		before = s.fileSync.Cursor
+	}
 	if err := s.refreshSyncLocked(); err != nil {
 		http.Error(w, "文件记录不可用，请先检查挂载", 503)
 		return
@@ -584,6 +598,13 @@ func (s *Server) handleManagement(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		err = s.refreshSyncLocked()
+	}
+	if err == nil {
+		if action == "refresh" {
+			err = s.queueLocalSyncLocked()
+		} else {
+			err = s.queueChangedSyncLocked(before)
+		}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), 400)
@@ -817,6 +838,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	s.apiWriteMu.Lock()
 	defer s.apiWriteMu.Unlock()
+	before := int64(0)
+	if s.fileSync != nil {
+		before = s.fileSync.Cursor
+	}
+	mutated, recorded := false, false
+	defer func() {
+		if mutated {
+			s.queueUploadSyncLocked(before, recorded)
+		}
+	}()
 	if err := s.refreshSyncLocked(); err != nil {
 		http.Error(w, "文件记录不可用", 503)
 		return
@@ -837,6 +868,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				replacedID = record.ID
+				mutated = true
 				s.markTrashReason(record.ID, "replace")
 			} else {
 				extension := filepath.Ext(name)
@@ -876,11 +908,13 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "保存文件失败", 500)
 			return
 		}
+		mutated = true
 	}
 	if err := s.refreshSyncLocked(); err != nil {
 		http.Error(w, "文件已保存，请先刷新记录", 503)
 		return
 	}
+	recorded = true
 	http.Redirect(w, r, safeReturn(fields["return"]), 303)
 }
 
@@ -893,7 +927,12 @@ func (s *Server) renderManagementForm(w http.ResponseWriter, r *http.Request, ac
 	data := managerPageData{Title: "上传文件", Directory: directory, Return: folderRoute(directory), CSRF: csrfForPage(w, r), CanManage: true}
 	if action == "folder" {
 		data.Title = "新建文件夹"
-		data.Content = template.HTML(`<h1>新建文件夹</h1><form method="post" action="/manage/folder"><input type="hidden" name="csrf" value="` + stdhtml.EscapeString(data.CSRF) + `"><input type="hidden" name="directory" value="` + stdhtml.EscapeString(directory) + `"><input type="hidden" name="return" value="` + stdhtml.EscapeString(data.Return) + `"><label>文件夹名称<input name="name" required maxlength="150"></label><button class="manager-button" type="submit">创建</button></form>`)
+		fragment, err := renderManagerFragment("folder", data)
+		if err != nil {
+			http.Error(w, "Template error", 500)
+			return
+		}
+		data.Content = fragment
 		data.HasContent = true
 	}
 	if action == "upload" {
@@ -914,13 +953,13 @@ func (s *Server) renderTrash(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].DeletedAt.After(records[j].DeletedAt) })
-	var content strings.Builder
-	content.WriteString("<h1>回收站</h1>")
-	if len(records) == 0 {
-		content.WriteString("<p>回收站为空</p>")
+	content, err := renderManagerFragment("trash", struct {
+		Records []trashRecord
+		CSRF    string
+	}{records, csrf})
+	if err != nil {
+		http.Error(w, "Template error", 500)
+		return
 	}
-	for _, record := range records {
-		content.WriteString(`<div class="trash-entry"><span>` + stdhtml.EscapeString(record.Path) + `</span><form method="post" action="/manage/restore"><input type="hidden" name="csrf" value="` + stdhtml.EscapeString(csrf) + `"><input type="hidden" name="id" value="` + record.ID + `"><input type="hidden" name="return" value="/manage/trash"><button class="manager-button" type="submit">恢复</button></form></div>`)
-	}
-	s.renderFilePage(w, r, managerPageData{Title: "回收站", Content: template.HTML(content.String()), HasContent: true, CanManage: true, CSRF: csrf, Return: "/"})
+	s.renderFilePage(w, r, managerPageData{Title: "回收站", Content: content, HasContent: true, CanManage: true, CSRF: csrf, Return: "/"})
 }

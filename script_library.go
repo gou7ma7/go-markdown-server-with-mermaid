@@ -117,7 +117,7 @@ func describeLibraryScript(filename string, code []byte, modified time.Time) lib
 		}
 	}
 	if !modified.IsZero() {
-		entry.Updated = modified.In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04")
+		entry.Updated = modified.In(readerLocation()).Format("2006-01-02 15:04")
 	}
 	entry.SourceURL = scriptLibraryPrefix + "source/" + entry.ID + ".user.js"
 	entry.TestURL = scriptLibraryPrefix + "test?script=" + entry.ID

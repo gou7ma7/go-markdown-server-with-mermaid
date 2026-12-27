@@ -88,7 +88,7 @@ NAS 客户端已补充持久化延期重试：配置 `SYNC_REMOTE_OPEN=08:00`、
 |---|---|---|
 | 保留同样的阅读、管理、上传、删除和恢复界面；小图可在浏览器压缩 | `file_manager.go`、`web/file-manager-page.html`、`web/file-manager.js` | 升级时保留原挂载；验证 NAS 页面、资源相对路径和管理操作。JPEG/PNG/WebP 可压缩；当前浏览器上传约束是 Markdown 2 MiB、图片 512 KiB、完整 multipart 3 MiB |
 | 为文件保存稳定身份、版本、共同基线和隐藏状态 | `sync_state.go`、`sync_recovery.go` | 保留卷身份与状态；不要通过清空状态、比较文件时间或无条件覆盖解决冲突 |
-| 主动执行双向预览、手动对齐与定时任务 | `sync_client.go`、`docker-compose.sync.yml` | NAS 用 `nas` 角色；复用现有完整同步流程，并衔接在线窗口和失败重试策略 |
+| 主动执行双向预览、手动对齐与定时任务 | `sync_client.go`、`sync_triggers.go`、`docker-compose.yml` | NAS 用 `nas` 角色；复用现有完整同步流程，并衔接在线窗口和失败重试策略 |
 | 带版本条件和幂等凭据的应用、确认和精确回收站清理 | `sync_api.go`、`SYNC_API.md` | 保留操作身份，确认成功后再清理；不能先清回收站再传文件 |
 | 已确认后的未引用旧快照回收 | `sync_gc.go` | 对齐双方安全清理规则，保留仍被引用的快照、删除记录和恢复信息；不要使用通配删除 |
 | 云端 HTTP 保护从业务代码中整理出来 | `deploy/aws/httpguard/`、`deploy/aws/origin-guard.conf`、`deploy/aws/cloudfront-free.json` | NAS 同步请求不增加来源秘密。NAS 本机不要套用 AWS 的 origin-guard 配置；若使用更新后的源码构建，须连同该 Go 包一起取得，Docker 构建会编译它 |

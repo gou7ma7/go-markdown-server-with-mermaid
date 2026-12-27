@@ -15,8 +15,8 @@ It keeps the original `gomarkdown` parser and adds self-hosted Mermaid rendering
 - Standalone image reading/share pages and raw-image URLs for Markdown embedding
 - Plain-text previews for `.txt`, `.csv`, `.log`, `.json`, `.yaml` and `.yml`
 - Management login with server-side bcrypt hashes, HttpOnly sessions and CSRF checks
-- Existing Markdown replacement/append APIs remain compatible, with revision tracking and optional idempotency keys
-- Refresh beside upload, manual sync preview/alignment and optional nightly NAS/AWS sync
+- Markdown replacement/append APIs accept relative paths in existing directories, with revision tracking and optional idempotency keys
+- Refresh beside upload, queued local writes, periodic alignment and optional nightly NAS/AWS sync
 - Hidden JSON state with atomic updates, conflict preservation and exact-batch trash cleanup; no database or file watcher
 - Markdown-to-HTML conversion with `github.com/gomarkdown/markdown`
 - Mermaid flowcharts and other Mermaid diagram types
@@ -116,13 +116,20 @@ renderer. Code spans and fenced code blocks are ignored.
 ## Quick start with Docker
 
 ```bash
+cp config/deployment.env.example .env
+cp config/runtime.env.example .runtime.env
+# Set existing content/account paths in .env and private machine settings in .runtime.env.
 docker compose up --build -d
 ```
 
-Open <http://localhost:8080>.
+Open <http://localhost:8090>.
 
-The Compose configuration mounts `./content` at `/content`. Add Markdown files
-and an optional `style.css` to that directory.
+The single Compose template uses `.env` for deployment paths, image and port,
+and `.runtime.env` for private application settings. The existing content and
+management account mounts must exist; missing mounts are not created. NAS and
+AWS containers use the same template with different settings. The native AWS
+service deployment remains under `deploy/aws/`. Add Markdown files and an optional
+`style.css` using the existing file manager.
 
 To stop the service:
 
@@ -141,12 +148,11 @@ docker run --rm -p 8080:8080 \
 
 ### Multi-platform image
 
-The multi-platform Compose file builds `linux/amd64` and `linux/arm64`.
-Override `IMAGE_NAME` with the registry tag you want to publish:
+Use Docker buildx when both `linux/amd64` and `linux/arm64` are needed:
 
 ```bash
-IMAGE_NAME=your-user/go-markdown-server-with-mermaid:latest \
-  docker compose -f docker-compose.multiplatform.yml build --push
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t your-user/go-markdown-server-with-mermaid:latest --push .
 ```
 
 ## Run with Go
@@ -167,6 +173,10 @@ go run .
 - `READER_TIMEZONE` (default `Asia/Shanghai`): dates/display, independent of host.
 - `SYNC_ROLE` (`nas` / `aws`, default `nas`): same code, different replica role.
 - `SYNC_STORAGE_ID`: pinned volume identity after one-shot initialization.
+- `SYNC_AUTO_ON_WRITE=1`: asynchronously align NAS service changes, including
+  changes discovered by the refresh button; no filesystem watcher.
+- `SYNC_INTERVAL=2h`: periodic alignment during the remote online window;
+  independent of the configured nightly time.
 - For outgoing machine authentication and GUI nightly configuration, see
   [SYNC.md](SYNC.md). Private runtime files and state are excluded from Git/builds.
 
@@ -185,9 +195,9 @@ For the public service, send the token as `X-API-Write-Token`; the
 The service also accepts `Authorization: Bearer ...` for direct/internal use.
 Do not put the token in a URL or commit it to this repository.
 
-The `{filename}` part is one `.md` filename in the root of `CONTENT_DIR`, for
-example `skill-compass.md`. Paths such as `notes/today.md` and `../secret.md`
-are intentionally rejected in this first version.
+The `{filename}` part is a relative `.md` path under `CONTENT_DIR`, for example
+`skill-compass.md` or `notes/today.md` when `notes/` already exists. Traversal
+such as `../secret.md` remains rejected.
 
 ### Replace a complete document
 
@@ -270,6 +280,11 @@ Invalid or public CIDRs are rejected at startup.
 This option does not exempt `/api/v1/documents/` or `/api/v1/sync/` from the API
 write token, does not change outgoing Basic/token machine authentication, and
 does not bypass the deployment HTTP Basic or CloudFront origin guard.
+
+The publishing API accepts paths such as `progress/report.md`. The parent must
+already exist. Absolute paths, traversal, hidden/reserved paths and symlinks are
+rejected; root filenames still work. PUT, append, revision conditions, operation
+receipts and the write token apply equally to root and nested documents.
 
 Unknown document routes return HTTP 404 after checking the corresponding `.md`
 filename. An empty content directory shows an empty file list; the server does

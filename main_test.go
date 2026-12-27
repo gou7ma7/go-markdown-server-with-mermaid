@@ -202,8 +202,8 @@ func TestWriteAPIRejectsUnsafeFilenameAndMissingConfiguration(t *testing.T) {
 	server.apiWriteToken = "write-test-token"
 
 	unsafe := writeAPIRequest(t, server, http.MethodPut, "/api/v1/documents/notes/secret.md", "write-test-token", "# No\n")
-	if unsafe.Code != http.StatusBadRequest {
-		t.Fatalf("unsafe filename status = %d, want %d", unsafe.Code, http.StatusBadRequest)
+	if unsafe.Code != http.StatusNotFound {
+		t.Fatalf("missing document directory status = %d, want %d", unsafe.Code, http.StatusNotFound)
 	}
 
 	server.apiWriteToken = ""

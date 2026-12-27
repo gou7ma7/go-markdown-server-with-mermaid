@@ -13,9 +13,20 @@ delete-to-trash and restore are retained. There is no online text editor.
 
 Add or edit files using fnOS as before. Click **刷新**, to the left of **上传文件**,
 to scan local changes. Authenticated management actions and legacy PUT/append
-writes also record their resulting versions. There is no filesystem watcher and
-no daytime automatic publication. Nightly tasks scan again, so an edit is still
-found if refresh was forgotten.
+writes also record their resulting versions. Set `SYNC_AUTO_ON_WRITE=1` on NAS to
+queue successful upload, PUT/append, deletion, restoration and directory changes
+for asynchronous alignment. Clicking refresh queues changes found through fnOS.
+There is no filesystem watcher. Periodic and nightly alignments scan again, so an
+edit is still found if refresh was forgotten.
+
+Set `SYNC_INTERVAL=2h` for alignment every two hours while the configured cloud
+window is online. The first periodic interval starts when enabled; a successful
+alignment restarts its timer. Retain the independent 21:30 nightly setting in the
+GUI. Automatic operations never wait for cloud completion before returning the
+local result. Queued generations survive restart; writes arriving during a batch
+remain pending for the next one. Cloud failures honor backoff and Retry-After.
+Daytime event/periodic alignment acknowledges revisions but retains trash. Nightly
+alignment and the explicit manual alignment clear only jointly confirmed entries.
 
 **同步设置** provides preview, manual alignment, last successful run (UTC), pending
 count, conflict count, and an optional nightly time and IANA timezone. The default
@@ -57,10 +68,14 @@ backup. Never delete the JSON files to resolve a conflict.
 
 ## Configuration
 
-Use `docker-compose.sync.yml` with a private `secrets/runtime.env` and an existing
+Use `docker-compose.yml` with a private `.runtime.env` and an existing
 content directory. The image and configuration are shared; roles differ:
 
 - `SYNC_ROLE=nas`: enables the active manual/nightly client.
+- `SYNC_AUTO_ON_WRITE=1`: queue local service writes; defaults off and only applies
+  to NAS. It never queues writes received through the peer's sync apply API.
+- `SYNC_INTERVAL=2h`: periodic alignment while the remote is online; unset/`0`
+  disables it. Valid intervals are between one minute and 24 hours.
 - `SYNC_ROLE=aws`: independent cloud document service and authenticated sync API;
   its internal scheduler does not run.
 - `READER_TIMEZONE=Asia/Shanghai`: article date/display timezone, independent of

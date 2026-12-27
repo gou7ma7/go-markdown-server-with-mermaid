@@ -104,10 +104,11 @@ the client treats these as failed jobs rather than deletion signals.
 
 ## Existing publishing API
 
-Keep `PUT /api/v1/documents/{basename}.md` and
-`POST /api/v1/documents/{basename}.md/append` with their original UTF-8 body and
+Keep `PUT /api/v1/documents/{path}.md` and
+`POST /api/v1/documents/{path}.md/append` with their original UTF-8 body and
 `{title,content}` JSON formats. They now record revisions/tombstones/snapshots and
-return ETag. The basename restriction remains; resources and nested paths use
+return ETag. Relative Markdown paths may include existing directories. Absolute,
+traversal, hidden/reserved and symlink paths are rejected. Images/resources use
 the sync/blob protocol or the existing upload GUI.
 
 `If-None-Match:*` prevents PUT overwrites. `If-Match` protects an expected ETag
