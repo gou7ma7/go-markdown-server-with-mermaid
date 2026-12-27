@@ -106,24 +106,11 @@
     report.environment.devicePixelRatioBucket = Math.round(ratio * 2) / 2;
     report.environment.serviceWorkerControlled = serviceWorkerControlled;
 
-    report.capabilities.json = !!window.JSON;
-    report.capabilities.xmlHttpRequest = typeof window.XMLHttpRequest !== "undefined";
-    report.capabilities.promise = typeof window.Promise !== "undefined";
-    report.capabilities.fetch = typeof window.fetch !== "undefined";
-    report.capabilities.url = typeof window.URL !== "undefined";
-    report.capabilities.textEncoder = typeof window.TextEncoder !== "undefined";
-    report.capabilities.domParser = typeof window.DOMParser !== "undefined";
-    report.capabilities.mutationObserver = typeof window.MutationObserver !== "undefined";
-    report.capabilities.resizeObserver = typeof window.ResizeObserver !== "undefined";
-    report.capabilities.matchMedia = typeof window.matchMedia === "function";
-    report.capabilities.requestAnimationFrame = typeof window.requestAnimationFrame === "function";
-    report.capabilities.objectFromEntries = typeof Object.fromEntries === "function";
-    report.capabilities.promiseAllSettled = !!(window.Promise && typeof window.Promise.allSettled === "function");
-    report.capabilities.structuredClone = typeof window.structuredClone === "function";
-    report.capabilities.cryptoSubtle = !!(window.crypto && window.crypto.subtle);
-    report.capabilities.cssSupports = !!(window.CSS && typeof window.CSS.supports === "function");
-    report.capabilities.documentFonts = !!document.fonts;
-    report.capabilities.elementReplaceWith = !!(window.Element && Element.prototype && typeof Element.prototype.replaceWith === "function");
+    var common = window.ReaderCapabilities.collect();
+    report.capabilities = common.features;
+    report.capabilities.storage = common.storage;
+    report.capabilities.clipboard = common.clipboard;
+    report.capabilities.webCrypto = common.webCrypto;
   }
 
   function testStaticSVG() {

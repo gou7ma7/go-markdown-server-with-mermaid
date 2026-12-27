@@ -37,6 +37,7 @@ type libraryScript struct {
 	ID, Filename, Name, Description, Version, Author, Category, Updated, SHA256, SourceURL, TestURL string
 	StoragePath                                                                                     string
 	Removable                                                                                       bool
+	Marker                                                                                          *scriptMarker `json:"marker,omitempty"`
 	Rules, Grants                                                                                   []string
 	Bytes                                                                                           int
 	Modified                                                                                        int64
@@ -170,6 +171,9 @@ func (s *Server) libraryScripts(r *http.Request) ([]libraryScript, error) {
 		if category, ok := config.Categories[entry.Name()]; ok {
 			item.Category = category
 		}
+		if marker, ok := config.Markers[entry.Name()]; ok {
+			item.Marker = &marker
+		}
 		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool {
@@ -184,6 +188,7 @@ func (s *Server) libraryScripts(r *http.Request) ([]libraryScript, error) {
 	}
 	probe := describeLibraryScript("script-injection-probe.user.js", code, time.Time{})
 	probe.ID, probe.Category = "reader-probe", "调试"
+	probe.Marker = &scriptMarker{Selectors: []string{"html"}, Attribute: "data-reader-script-probe", Value: "1.0.0"}
 	probe.StoragePath = "内置于服务程序"
 	probe.SourceURL = scriptLibraryPrefix + "source/reader-probe.user.js"
 	probe.TestURL = scriptLibraryPrefix + "test?script=reader-probe"
@@ -289,16 +294,16 @@ func (s *Server) handleScriptLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(categories)
 	data := struct {
-		Scripts                                  []libraryScript
-		Selected                                 libraryScript
-		Test                                     bool
-		CSRF                                     string
-		CanReport                                bool
-		Paragraphs                               []int
-		Categories                               []string
-		ReaderStyle, LibraryStyle, LibraryScript string
+		Scripts                                                []libraryScript
+		Selected                                               libraryScript
+		Test                                                   bool
+		CSRF                                                   string
+		CanReport                                              bool
+		Paragraphs                                             []int
+		Categories                                             []string
+		ReaderStyle, LibraryStyle, LibraryScript, Capabilities string
 	}{items, selected, route == "test", csrfForPage(w, r), s.managementAuthenticated(w, r), paragraphs, categories,
-		s.readerStyleURL(), assetURL(scriptLibraryPrefix+"assets/style-v1.css", scriptLibraryCSS), assetURL(scriptLibraryPrefix+"assets/app-v1.js", scriptLibraryJS)}
+		s.readerStyleURL(), assetURL(scriptLibraryPrefix+"assets/style-v1.css", scriptLibraryCSS), assetURL(scriptLibraryPrefix+"assets/app-v1.js", scriptLibraryJS), assetURL(browserCapabilitiesPath, browserCapabilities)}
 	t, err := template.New("script-library").Parse(scriptLibraryHTML)
 	if err != nil {
 		http.Error(w, "Template error", 500)

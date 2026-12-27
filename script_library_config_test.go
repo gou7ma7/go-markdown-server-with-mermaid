@@ -81,3 +81,31 @@ func TestInjectionProbeMatchesTheCurrentReaderHost(t *testing.T) {
 		t.Fatal("invalid host changed userscript metadata")
 	}
 }
+
+func TestScriptMarkersReloadWithoutChangingSources(t *testing.T) {
+	s := libraryServer(t)
+	file := filepath.Join(s.contentDir, ".script-library.json")
+	if err := os.WriteFile(file, []byte(`{"directory":"js_backup","markers":{"reader.js":{"selectors":["#reading-ui"],"attribute":"data-version","value":"2"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.libraryScripts(libraryCatalogRequest())
+	if err != nil || items[0].Marker == nil || items[0].Marker.Value != "2" {
+		t.Fatal("marker missing", err)
+	}
+	checksum := items[0].SHA256
+	if err := os.WriteFile(file, []byte(`{"directory":"js_backup","markers":{"reader.js":{"selectors":["#new-ui"]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	items, err = s.libraryScripts(libraryCatalogRequest())
+	if err != nil || items[0].Marker.Selectors[0] != "#new-ui" || items[0].SHA256 != checksum {
+		t.Fatal("marker reload changed script source", err)
+	}
+	for _, marker := range []string{`{"selectors":[]}`, `{"selectors":[""]}`, `{"selectors":["html"],"value":"1"}`, `{"selectors":["html"],"code":"alert(1)"}`} {
+		if err := os.WriteFile(file, []byte(`{"directory":"js_backup","markers":{"reader.js":`+marker+`}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if libraryRequest(s, "GET", "/__scripts/", "", nil).Code != 503 {
+			t.Fatal("invalid marker accepted", marker)
+		}
+	}
+}

@@ -22,8 +22,19 @@ func syncInterval() (time.Duration, error) {
 	return interval, nil
 }
 
+func effectiveSyncInterval(state *syncLedger) (time.Duration, error) {
+	if state != nil && state.PeriodicMinutes != nil {
+		minutes := *state.PeriodicMinutes
+		if minutes < 0 || minutes > 24*60 {
+			return 0, errors.New("周期对齐间隔须为 0 至 1440 分钟")
+		}
+		return time.Duration(minutes) * time.Minute, nil
+	}
+	return syncInterval()
+}
+
 func (s *Server) initializeSyncTriggersLocked(now time.Time) error {
-	interval, err := syncInterval()
+	interval, err := effectiveSyncInterval(s.fileSync)
 	if err != nil {
 		return err
 	}
@@ -89,7 +100,7 @@ func syncJobDue(state *syncLedger, now time.Time) (bool, string) {
 	}
 	night, day := syncScheduleDue(state, now)
 	queued := os.Getenv("SYNC_AUTO_ON_WRITE") == "1" && state.LocalSyncRequested > state.LocalSyncCompleted
-	interval, err := syncInterval()
+	interval, err := effectiveSyncInterval(state)
 	last, lastErr := time.Parse(time.RFC3339Nano, state.LastPeriodic)
 	periodic := err == nil && interval > 0 && lastErr == nil && !now.Before(last.Add(interval))
 	retryEnabled := state.Enabled || os.Getenv("SYNC_AUTO_ON_WRITE") == "1" || interval > 0

@@ -15,6 +15,11 @@ import (
 //go:embed web/reader-default.css
 var readerDefaultStyle []byte
 
+const browserCapabilitiesPath = "/assets/browser-capabilities.js"
+
+//go:embed web/browser-capabilities.js
+var browserCapabilities []byte
+
 func assetURL(path string, content []byte) string {
 	sum := sha256.Sum256(content)
 	return fmt.Sprintf("%s?v=%x", path, sum[:6])
@@ -67,7 +72,7 @@ func (s *Server) readerStyleURL() string {
 }
 
 func diagnosticAssetRevision() string {
-	sum := sha256.Sum256(bytes.Join([][]byte{diagnosticHTML, diagnosticStyle, diagnosticBootstrap,
+	sum := sha256.Sum256(bytes.Join([][]byte{diagnosticHTML, diagnosticStyle, diagnosticBootstrap, browserCapabilities,
 		diagnosticProbeES2015, diagnosticProbeES2017, diagnosticProbeES2018,
 		diagnosticProbeES2020, diagnosticProbeModule}, nil))
 	return fmt.Sprintf("%x", sum[:6])
@@ -75,9 +80,10 @@ func diagnosticAssetRevision() string {
 
 func renderDiagnosticHTML(w http.ResponseWriter) {
 	revision := diagnosticAssetRevision()
-	data := struct{ Style, Bootstrap, Revision string }{
+	data := struct{ Style, Bootstrap, Revision, Capabilities string }{
 		"/__diag/assets/style-v1.css?v=" + revision,
 		diagnosticBootstrapPath + "?v=" + revision, revision,
+		assetURL(browserCapabilitiesPath, browserCapabilities),
 	}
 	t, err := template.New("diagnostic").Parse(string(diagnosticHTML))
 	if err != nil {

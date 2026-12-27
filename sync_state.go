@@ -44,6 +44,7 @@ type syncLedger struct {
 	LocalSyncRequested uint64                         `json:"localSyncRequested,omitempty"`
 	LocalSyncCompleted uint64                         `json:"localSyncCompleted,omitempty"`
 	LastPeriodic       string                         `json:"lastPeriodicUtc,omitempty"`
+	PeriodicMinutes    *int                           `json:"periodicMinutes,omitempty"`
 	InFlight           map[string]syncIntent          `json:"inFlight,omitempty"`
 	Requests           map[string]string              `json:"requestHashes,omitempty"`
 	Schema             int                            `json:"schema"`
@@ -207,6 +208,9 @@ func (s *Server) loadSyncLocked() error {
 	}
 	if state.Schema != 1 || state.Storage != string(data) || state.Role != syncRole() {
 		return errors.New("sync state belongs to another replica or volume")
+	}
+	if _, err := effectiveSyncInterval(&state); err != nil {
+		return err
 	}
 	if state.Items == nil {
 		state.Items = map[string]syncItem{}

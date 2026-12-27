@@ -9,7 +9,7 @@ import (
 )
 
 func TestFolderFilterAppliesAtEveryNavigationLevel(t *testing.T) {
-	t.Setenv("FOLDER_FILTER", "drafts, cache, ,")
+	t.Setenv("FOLDER_FILTER", "js_backup,images,lost+found,drafts, cache, ,")
 	s := managedServer(t)
 	for _, directory := range []string{"js_backup", "images", "lost+found", ".hidden", "drafts", "cache", "visible", "docs"} {
 		for _, parent := range []string{"", "docs"} {
@@ -47,6 +47,38 @@ func TestFolderFilterAppliesAtEveryNavigationLevel(t *testing.T) {
 	}
 	if !strings.Contains(get(t, s.Handler(), "/").Body.String(), `href="/images"`) {
 		t.Fatal("folder filter hid a Markdown file with a similar name")
+	}
+}
+
+func TestFolderFilterCanReplaceDefaultsOrShowOrdinaryFolders(t *testing.T) {
+	for _, value := range []string{"archive", ""} {
+		t.Setenv("FOLDER_FILTER", value)
+		s := managedServer(t)
+		for _, name := range []string{"images", "js_backup", "lost+found", "archive", ".hidden"} {
+			if err := os.MkdirAll(filepath.Join(s.contentDir, name), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page := get(t, s.Handler(), "/").Body.String()
+		items, err := s.directoryItems(s.contentDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		visible := map[string]bool{}
+		for _, item := range items {
+			visible[item.Path] = true
+		}
+		for _, name := range []string{"images", "js_backup", "lost+found"} {
+			if !visible[name] {
+				t.Fatalf("override still hides %s", name)
+			}
+		}
+		if strings.Contains(page, `href="/.hidden/"`) {
+			t.Fatal("internal folder visible")
+		}
+		if strings.Contains(page, `href="/archive/"`) != (value == "") {
+			t.Fatal("ordinary filter was not replaced")
+		}
 	}
 }
 

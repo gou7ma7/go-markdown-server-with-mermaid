@@ -4,5 +4,15 @@
     "reader.user.js": "阅读",
     "navigation.user.js": "导航",
     "links.user.js": "链接"
+  },
+  "markers": {
+    "reader.user.js": {
+      "selectors": ["#eink-md-buttons", "#eink-md-controls"]
+    },
+    "navigation.user.js": {
+      "selectors": ["html"],
+      "attribute": "data-navigation-ready",
+      "value": "1"
+    }
   }
 }

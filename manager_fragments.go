@@ -22,11 +22,11 @@ func renderManagerFragment(name string, data interface{}) (template.HTML, error)
 }
 
 type syncPageView struct {
-	Role, Status, Message, NextRetry, LastSuccess, CSRF, Schedule, Timezone string
-	PendingCount, ConflictCount, PeriodicMinutes                            int
-	Enabled, Queued                                                         bool
-	Preview                                                                 []syncPreviewView
-	ConflictPaths                                                           []string
+	Role, Status, Message, NextRetry, LastSuccess, NextRun, CSRF, Schedule, Timezone string
+	PendingCount, ConflictCount, PeriodicMinutes                                     int
+	Enabled, Queued, CanSchedule                                                     bool
+	Preview                                                                          []syncPreviewView
+	ConflictPaths                                                                    []string
 }
 
 type syncPreviewView struct{ Direction, Operation, Path string }

@@ -122,7 +122,7 @@ cp config/runtime.env.example .runtime.env
 docker compose up --build -d
 ```
 
-Open <http://localhost:8090>.
+Open `<SERVER_BASE_URL>` using the address configured for this deployment.
 
 The single Compose template uses `.env` for deployment paths, image and port,
 and `.runtime.env` for private application settings. The existing content and
@@ -157,7 +157,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 ## Run with Go
 
-Go 1.21 or later is required.
+Go 1.27 or later is required. The Docker build pins Go 1.27.5.
 
 ```bash
 go run .
@@ -175,8 +175,9 @@ go run .
 - `SYNC_STORAGE_ID`: pinned volume identity after one-shot initialization.
 - `SYNC_AUTO_ON_WRITE=1`: asynchronously align NAS service changes, including
   changes discovered by the refresh button; no filesystem watcher.
-- `SYNC_INTERVAL=2h`: periodic alignment during the remote online window;
-  independent of the configured nightly time.
+- `SYNC_INTERVAL=2h`: initial periodic alignment during the remote online window,
+  independent of nightly time. The GUI can override it without a restart; the
+  override is persisted in `.sync-state.json`. Zero disables only periodic runs.
 - For outgoing machine authentication and GUI nightly configuration, see
   [SYNC.md](SYNC.md). Private runtime files and state are excluded from Git/builds.
 
@@ -206,10 +207,10 @@ in the request body. It writes a temporary file first and replaces the target
 only after the complete write succeeds.
 
 ```bash
-curl --fail-with-body -X PUT 'https://ink-md.asia/api/v1/documents/skill-compass.md' \
+curl --fail-with-body -X PUT '<SERVER_BASE_URL>/api/v1/documents/notes/today.md' \
   -H 'X-API-Write-Token: YOUR_LONG_RANDOM_TOKEN' \
   -H 'Content-Type: text/markdown; charset=utf-8' \
-  --data-binary @skill-compass.md
+  --data-binary @today.md
 ```
 
 ### Append a dated section
@@ -224,7 +225,7 @@ Your content
 ```
 
 ```bash
-curl --fail-with-body -X POST 'https://ink-md.asia/api/v1/documents/skill-compass.md/append' \
+curl --fail-with-body -X POST '<SERVER_BASE_URL>/api/v1/documents/notes/today.md/append' \
   -H 'X-API-Write-Token: YOUR_LONG_RANDOM_TOKEN' \
   -H 'Content-Type: application/json' \
   --data '{"title":"Today’s notes","content":"The new Markdown text."}'
@@ -232,6 +233,12 @@ curl --fail-with-body -X POST 'https://ink-md.asia/api/v1/documents/skill-compas
 
 Writes return ETag. Optional `If-None-Match: *`, `If-Match` and `X-Operation-ID`
 protect creation, version checks and retries. See [SYNC_API.md](SYNC_API.md).
+
+Replace `<SERVER_BASE_URL>` and token placeholders with runtime configuration;
+never commit credentials. Create `notes/` first. Missing parents return 404,
+invalid paths 400, missing/wrong tokens 401, and mismatched versions 412. Read
+back `/raw/notes/today.md` to verify the saved Markdown. A successful NAS write
+queues synchronization; the sync page reports whether cloud alignment completed.
 
 Each request is limited to 2 MiB. `POST /append` accepts only `title` and
 `content`, and the server serializes writes so two simultaneous requests do
@@ -264,7 +271,8 @@ Management pages provide upload, folder creation, trash/restore and sync setting
 Browser management requires the configured account by default. For a standalone
 NAS LAN deployment, set `MANAGEMENT_TRUSTED_NETWORKS` to a comma-separated list of
 private or loopback CIDRs, for example
-`192.168.31.0/24,127.0.0.0/8,::1/128`. Matching clients can upload, delete, restore,
+`<LAN_CIDR>,<LOOPBACK_CIDR>`. Replace these placeholders with the intended private
+network ranges. Matching clients can upload, delete, restore,
 refresh and manage synchronization without signing in. CSRF and same-origin
 checks still apply. Keep this setting empty on public/AWS deployments.
 
@@ -310,12 +318,18 @@ Installed device copies remain under Via's control. The uninstall guide points t
 Via's Settings → Scripts; no unverified internal navigation scheme is used.
 
 Put `.script-library.json` in the persistent content directory to select a script
-directory and override categories by exact filename. It is reread on each request;
+directory and override categories and optional DOM markers by exact filename. It is reread on each request;
 editing it through the NAS file manager needs only a page refresh. See
 [`config/script-library.example.json`](config/script-library.example.json).
 Without an override, `@category:zh-CN` or `@category` supplies the category; an
 undeclared category defaults to reading. The category filter follows the catalog.
 Invalid configuration is reported rather than silently switching directories.
+Marker `selectors` must all match an element. Optional `attribute` and `value`
+must match on each selected element. These are DOM checks, not JavaScript code;
+stored scripts are never executed by the library. Without a marker, testing stays
+manual. Renamed script files should update their configuration keys. Invalid CSS
+selectors are reported on the test page without claiming that installation failed.
+The script test page and device diagnostics share one ES5 capability collector.
 The built-in probe's match rule is generated from the current reader URL, so no
 personal NAS IP or public domain is compiled into its source. Installing it from
 a different reader host gives a rule for that host.
@@ -346,11 +360,12 @@ separate resource/sync support rather than assuming NAS scripts are already ther
 
 ## Folder visibility filter
 
-Directory navigation hides `js_backup`, `images`, `lost+found`, and all folders
-whose names begin with `.`. The defaults apply at every directory level.
-Set `FOLDER_FILTER=archive,drafts` to hide additional directory basenames; names
-are literal and case-sensitive. Restart the application after changing this
-setting. Default filters remain active.
+With `FOLDER_FILTER` unset, directory navigation uses the list in
+`config/folder-filter-default.txt`: `js_backup`, `images`, and `lost+found`.
+Set `FOLDER_FILTER=archive,drafts` to replace that complete ordinary-folder list;
+names are literal, case-sensitive basenames and apply at every directory level.
+Set `FOLDER_FILTER=` to show all ordinary folders. Dot-prefixed folders remain
+hidden in all cases. Restart the application after changing this setting.
 
 The filter changes directory listings only. It does not delete files, block
 direct article/image links or remove image resources from synchronization. A

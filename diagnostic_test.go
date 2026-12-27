@@ -173,6 +173,9 @@ func TestDiagnosticBootstrapUsesES5Syntax(t *testing.T) {
 	if match := forbidden.Find(diagnosticBootstrap); match != nil {
 		t.Fatalf("diagnostic bootstrap contains modern syntax or API %q", match)
 	}
+	if match := forbidden.Find(browserCapabilities); match != nil {
+		t.Fatalf("shared capability collector contains modern syntax or API %q", match)
+	}
 	for _, expected := range []string{"var ", "function ", "XMLHttpRequest", "onreadystatechange"} {
 		if !bytes.Contains(diagnosticBootstrap, []byte(expected)) {
 			t.Errorf("diagnostic bootstrap does not contain %q", expected)

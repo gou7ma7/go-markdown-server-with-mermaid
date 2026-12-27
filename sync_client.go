@@ -449,7 +449,7 @@ func (s *Server) runFileSyncMode(p *syncPeer, dryRun, cleanup bool) error {
 		if localRequest > s.fileSync.LocalSyncCompleted {
 			s.fileSync.LocalSyncCompleted = localRequest
 		}
-		if interval, e := syncInterval(); e == nil && interval > 0 {
+		if interval, e := effectiveSyncInterval(s.fileSync); e == nil && interval > 0 {
 			s.fileSync.LastPeriodic = utcNow()
 		}
 		err = s.saveSyncLocked()
@@ -596,7 +596,7 @@ func (s *Server) runFileSyncMode(p *syncPeer, dryRun, cleanup bool) error {
 	if localRequest > s.fileSync.LocalSyncCompleted {
 		s.fileSync.LocalSyncCompleted = localRequest
 	}
-	if interval, e := syncInterval(); e == nil && interval > 0 {
+	if interval, e := effectiveSyncInterval(s.fileSync); e == nil && interval > 0 {
 		s.fileSync.LastPeriodic = utcNow()
 	}
 	err = s.saveSyncLocked()
@@ -690,6 +690,27 @@ func (s *Server) saveSyncSettingsLocked(r *http.Request) error {
 	if enabled && (clock == "" || syncRole() != "nas") {
 		return errors.New("NAS 夜间对齐需要指定时间")
 	}
+	var interval *int
+	if value := r.PostForm.Get("intervalMinutes"); value != "" {
+		minutes, err := strconv.Atoi(value)
+		if err != nil || minutes < 0 || minutes > 1440 {
+			return errors.New("周期对齐间隔须为 0 至 1440 分钟；0 表示关闭")
+		}
+		if syncRole() != "nas" && minutes > 0 {
+			return errors.New("周期对齐仅在 NAS 节点运行")
+		}
+		interval = &minutes
+	}
+	if interval != nil {
+		previous, err := effectiveSyncInterval(s.fileSync)
+		if err != nil {
+			return err
+		}
+		if previous != time.Duration(*interval)*time.Minute {
+			s.fileSync.LastPeriodic = utcNow()
+		}
+		s.fileSync.PeriodicMinutes = interval
+	}
 	s.fileSync.Timezone = zone
 	s.fileSync.Schedule = clock
 	s.fileSync.Enabled = enabled
@@ -704,6 +725,30 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	state := s.fileSync
 	view := syncPageView{Role: state.Role, Status: state.LastJob.Status, Message: state.LastJob.Message, NextRetry: state.LastJob.NextRetry, LastSuccess: state.LastSuccess, Schedule: state.Schedule, Timezone: state.Timezone, Enabled: state.Enabled, Queued: state.LocalSyncRequested > state.LocalSyncCompleted, ConflictCount: len(state.LastJob.Conflicts), ConflictPaths: append([]string(nil), state.LastJob.ConflictPaths...)}
+	view.Status = syncStatusLabel(state.LastJob.Status)
+	if state.Role == "nas" {
+		view.Role = "NAS"
+		view.CanSchedule = true
+	} else {
+		view.Role = "AWS"
+	}
+	loc, err := time.LoadLocation(state.Timezone)
+	if err != nil {
+		loc = readerLocation()
+	}
+	view.Timezone = loc.String()
+	view.LastSuccess = syncDisplayTime(state.LastSuccess, loc)
+	if state.LastJob.NextRetry != "" {
+		view.NextRetry = syncDisplayTime(state.LastJob.NextRetry, loc)
+	}
+	if state.LastJob.Status != "running" {
+		if next := nextSyncAttempt(state, time.Now()); !next.IsZero() {
+			view.NextRun = next.In(loc).Format("2006-01-02 15:04:05")
+		}
+	}
+	if interval, err := effectiveSyncInterval(state); err == nil {
+		view.PeriodicMinutes = int(interval / time.Minute)
+	}
 	for _, action := range state.PendingActions() {
 		if !action.Done {
 			view.PendingCount++
@@ -733,9 +778,6 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 		view.Preview = append(view.Preview, syncPreviewView{direction, operation, action.Command.Item.Path})
 	}
 	s.apiWriteMu.Unlock()
-	if interval, err := syncInterval(); err == nil {
-		view.PeriodicMinutes = int(interval / time.Minute)
-	}
 	view.CSRF = csrfForPage(w, r)
 	content, err := renderManagerFragment("sync", view)
 	if err != nil {

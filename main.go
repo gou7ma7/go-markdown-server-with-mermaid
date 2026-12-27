@@ -174,7 +174,7 @@ func NewServer(contentDir, port string, enableSecurityHeaders bool) *Server {
 func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool, apiWriteToken string) *Server {
 	return &Server{
 		contentDir:            contentDir,
-		folderFilter:          newFolderFilter(os.Getenv("FOLDER_FILTER")),
+		folderFilter:          configuredFolderFilter(),
 		port:                  port,
 		enableSecurityHeaders: enableSecurityHeaders,
 		apiWriteToken:         apiWriteToken,
@@ -228,6 +228,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(katexAssetPrefix, s.securityHeadersMiddleware(s.katexAssetHandler))
 	mux.HandleFunc(katexInitPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", katexInit)))
 	mux.HandleFunc(katexReaderStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", katexReaderStyle)))
+	mux.HandleFunc(browserCapabilitiesPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", browserCapabilities)))
 	mux.HandleFunc("/assets/", s.securityHeadersMiddleware(http.NotFound))
 	mux.HandleFunc("/api/v1/documents/", s.securityHeadersMiddleware(s.handleDocumentAPI))
 	mux.HandleFunc("/api/v1/sync/", s.securityHeadersMiddleware(s.handleSyncAPI))

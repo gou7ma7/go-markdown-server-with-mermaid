@@ -54,14 +54,13 @@
   if (byID('category-filter')) { byID('category-filter').addEventListener('change',filter); byID('script-search').addEventListener('input',filter); }
   function checkCapabilities() {
     function available(value) { return value ? 'supported' : 'unsupported'; }
-    capabilities = { json:available(window.JSON), promise:available(window.Promise), fetch:available(window.fetch), mutationObserver:available(window.MutationObserver), resizeObserver:available(window.ResizeObserver), svg:available(document.createElementNS), cssGrid:'unsupported', cssVariables:'unsupported', storage:'restricted', clipboard:'unsupported', webCrypto:'unsupported' };
-    if (window.CSS && typeof CSS.supports === 'function') { capabilities.cssGrid=available(CSS.supports('display','grid')); capabilities.cssVariables=available(CSS.supports('--reader-probe','1')); }
-    var key = 'reader_probe_' + new Date().getTime();
-    try { localStorage.setItem(key,'1'); capabilities.storage=available(localStorage.getItem(key)==='1'); localStorage.removeItem(key); } catch (_) {}
-    capabilities.clipboard = available(navigator.clipboard);
-    capabilities.viaAddon = available(window.via && typeof window.via.addon === 'function');
-    capabilities.webCrypto = available(window.crypto && crypto.subtle);
-    if (window.isSecureContext === false) { capabilities.clipboard='https_required'; capabilities.webCrypto='https_required'; }
+    var common = window.ReaderCapabilities.collect();
+    capabilities = {};
+    var names = ['json', 'promise', 'fetch', 'mutationObserver', 'resizeObserver', 'svg', 'cssGrid', 'cssVariables', 'viaAddon'];
+    for (var i=0; i<names.length; i++) capabilities[names[i]] = available(common.features[names[i]]);
+    capabilities.storage = common.storage;
+    capabilities.clipboard = common.clipboard;
+    capabilities.webCrypto = common.webCrypto;
     var list=byID('capability-list'); if (!list) return;
     list.textContent='';
     for (var name in capabilities) if (Object.prototype.hasOwnProperty.call(capabilities,name)) { var title=document.createElement('dt'); title.textContent=name; var value=document.createElement('dd'); value.textContent=labels[capabilities[name]]; list.appendChild(title); list.appendChild(value); }
@@ -69,9 +68,17 @@
   function checkScript() {
     observed=false;
     var message='此脚本没有通用可见标志，请根据实际操作选择结论。';
-    if (selectedID==='reader-probe') { observed=document.documentElement.getAttribute('data-reader-script-probe')==='1.0.0'; message=observed ? '已检测到 Via 注入测试标志 1.0.0。' : '尚未检测到注入标志。请确认已安装并启用，然后刷新。'; }
-    else if (selected && selected.Filename==='page_cut_blank.js') { observed=!!(byID('eink-md-buttons') && byID('eink-md-controls')); message=observed ? '已检测到阅读按钮，请实际验证翻页和字号调整。' : '未观察到阅读按钮。请确认启用、适用网址和刷新；这不等同未安装。'; }
-    else if (selected && selected.Filename==='page_reading_progress_bar.js') { observed=!!byID('reading-progress-bar'); message=observed ? '已检测到进度条，请滚动长文确认它会变化。' : '未观察到进度条，请确认启用并刷新。'; }
+    if (selected && selected.marker) {
+      var marker = selected.marker;
+      observed = true;
+      try {
+        for (var i=0; i<marker.selectors.length; i++) {
+          var node = document.querySelector(marker.selectors[i]);
+          if (!node || (marker.attribute && node.getAttribute(marker.attribute) !== (marker.value || ''))) { observed=false; break; }
+        }
+        message = observed ? '已检测到脚本标志，请继续验证实际操作效果。' : '尚未检测到脚本标志。请确认启用、适用网址和刷新；这不等同未安装。';
+      } catch (_) { observed=false; message='检测规则无法在当前浏览器使用，请检查脚本库配置。'; }
+    }
     text(byID('script-observation'),message); checkCapabilities();
   }
   function history() {

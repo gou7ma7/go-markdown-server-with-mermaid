@@ -22,14 +22,19 @@ edit is still found if refresh was forgotten.
 Set `SYNC_INTERVAL=2h` for alignment every two hours while the configured cloud
 window is online. The first periodic interval starts when enabled; a successful
 alignment restarts its timer. Retain the independent 21:30 nightly setting in the
-GUI. Automatic operations never wait for cloud completion before returning the
+GUI. The GUI interval field overrides the initial environment setting and persists
+in `.sync-state.json`; zero disables periodic alignment while keeping write-triggered
+and nightly jobs independently configured. Saving a changed interval starts a new
+timer without restarting the container. Automatic operations never wait for cloud completion before returning the
 local result. Queued generations survive restart; writes arriving during a batch
 remain pending for the next one. Cloud failures honor backoff and Retry-After.
 Daytime event/periodic alignment acknowledges revisions but retains trash. Nightly
 alignment and the explicit manual alignment clear only jointly confirmed entries.
 
-**同步设置** provides preview, manual alignment, last successful run (UTC), pending
-count, conflict count, and an optional nightly time and IANA timezone. The default
+**同步设置** provides preview, manual alignment, last successful run, estimated next
+automatic run, pending count, conflict count, a periodic interval, and an optional
+nightly time and IANA timezone. Status labels are Chinese; displayed timestamps
+use the configured timezone while stored timestamps remain UTC. The nightly default
 is disabled, with no chosen time and `Asia/Shanghai` as its timezone. A failed
 nightly task honors Retry-After (five-minute backoff when absent), persists its
 next attempt, and waits for the configured remote online window. Manual and nightly jobs share a
