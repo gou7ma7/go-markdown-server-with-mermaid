@@ -183,6 +183,9 @@ func NewServerWithWriteToken(contentDir, port string, enableSecurityHeaders bool
 }
 
 func (s *Server) Start() error {
+	if _, err := configuredHomeLinks(); err != nil {
+		return err
+	}
 	fmt.Printf("Starting server on port %s, serving content from %s\n", s.port, s.contentDir)
 	var handler http.Handler = s.Handler()
 	if os.Getenv("REQUIRE_HTTP_BASIC") == "1" {
@@ -228,6 +231,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(katexAssetPrefix, s.securityHeadersMiddleware(s.katexAssetHandler))
 	mux.HandleFunc(katexInitPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", katexInit)))
 	mux.HandleFunc(katexReaderStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", katexReaderStyle)))
+	mux.HandleFunc(notFoundStylePath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/css; charset=utf-8", notFoundStyle)))
 	mux.HandleFunc(browserCapabilitiesPath, s.securityHeadersMiddleware(s.embeddedAssetHandler("text/javascript; charset=utf-8", browserCapabilities)))
 	mux.HandleFunc("/assets/", s.securityHeadersMiddleware(http.NotFound))
 	mux.HandleFunc("/api/v1/documents/", s.securityHeadersMiddleware(s.handleDocumentAPI))
@@ -1116,6 +1120,9 @@ func main() {
 	}
 
 	server := NewServerWithWriteToken(contentDir, port, enableSecurityHeaders, os.Getenv("API_WRITE_TOKEN"))
+	if _, err := configuredHomeLinks(); err != nil {
+		log.Fatal(err)
+	}
 	if err := server.loadManagementUsers(os.Getenv("MANAGEMENT_ACCOUNTS_FILE")); err != nil {
 		log.Fatal("Could not load management login configuration")
 	}

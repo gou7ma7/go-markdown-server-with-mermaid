@@ -16,9 +16,7 @@
 
 ### 2. 配置 NAS 主动连接现有 HTTPS 入口
 
-目标地址保持为：
-
-`https://d3ln4g7gmo9cig.cloudfront.net`
+目标地址读取现有私有运行配置 `SYNC_REMOTE_URL`；文档示例使用 `<PUBLIC_HOME_URL>`。404 页面中的公网首页和内网首页分别使用 `READER_PUBLIC_HOME_URL`、`READER_LAN_HOME_URL`，实际部署地址不写进业务代码。
 
 NAS 使用主动客户端角色 `SYNC_ROLE=nas`，云端使用 `SYNC_ROLE=aws`。NAS 只需要能向这个地址发起 HTTPS 出站连接，不需要给 NAS 开公网入站端口，也不需要登录 AWS Console 或执行 AWS CLI SSO。
 
@@ -139,8 +137,8 @@ flowchart LR
     Go --> Disk["系统盘内容目录\nAWS 独立文档与同步状态"]
 ```
 
-入口始终为 `https://d3ln4g7gmo9cig.cloudfront.net`。网页 GET、管理页面 POST、文章 API PUT/POST 和同步 API 都经过同一个 HTTPS 443 入口，由请求路径与方法分发。CloudFront 再以 HTTP 80 回源；NAS 不直接访问这个 80 端口，也不拿到回源秘密。浏览器会话和机器同步凭据是不同用途。
+入口始终使用私有运行配置中的公网地址。网页 GET、管理页面 POST、文章 API PUT/POST 和同步 API 都经过同一个 HTTPS 443 入口，由请求路径与方法分发。CloudFront 再以 HTTP 80 回源；NAS 不直接访问这个 80 端口，也不拿到回源秘密。浏览器会话和机器同步凭据是不同用途。
 
 AWS 副本位于账号 `547481975480`、Mumbai `ap-south-1`，现有 distribution 是 `E2FAG7B9XPSI6X`。云端使用一个 Go 进程与 `/srv/nas-content`，08:00–22:00 在线，22:00–08:00 由边缘返回夜间 HTML / API 503。源站安全组限制 CloudFront 回源地址，Go 另做独立来源校验；当前回源仍是 HTTP，没有源站 TLS。
 
-`ink-md.asia` 与 Cloudflare Tunnel 不参与这个 AWS 入口的源站路径。不要为了让同步成功而恢复旧源站、关闭认证、重新创建节点身份或修改 AWS 资源。
+旧 NAS 域名与 Cloudflare Tunnel 不参与这个 AWS 入口的源站路径。不要为了让同步成功而恢复旧源站、关闭认证、重新创建节点身份或修改 AWS 资源。

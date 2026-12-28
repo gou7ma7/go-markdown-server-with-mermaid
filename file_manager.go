@@ -341,7 +341,7 @@ func (s *Server) handleFilePage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		http.NotFound(w, r)
+		s.renderNotFoundPage(w, r)
 		return
 	}
 	directory := filepath.Dir(file)
@@ -373,7 +373,7 @@ func (s *Server) handleFilePage(w http.ResponseWriter, r *http.Request) {
 		rel, _ := filepath.Rel(s.contentDir, file)
 		rel = filepath.ToSlash(rel)
 		if !supportedFile(file) {
-			http.NotFound(w, r)
+			s.renderNotFoundPage(w, r)
 			return
 		}
 		if imageType(file) != "" {

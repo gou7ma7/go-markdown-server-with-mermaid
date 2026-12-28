@@ -11,7 +11,7 @@ The application stays in this repository. AWS templates, deployment scripts and 
 - `operating-hours.json`: existing 08:00 start / 22:00 stop schedules in Asia/Shanghai.
 - `NAS-HANDOFF.md`: NAS integration tasks, business synchronization rules and actual architecture.
 
-The website remains https://d3ln4g7gmo9cig.cloudfront.net. CloudFront adds `X-Reader-Origin-Key` from the `origin_key` field of the existing Secrets Manager object using a version-pinned dynamic reference. The Go service reads the matching 256-bit key from `/etc/nas-reader/origin-key` (root:nas-reader, 0640). A missing, incorrect or duplicate header returns 403 before application processing; a valid origin still requires user/API authentication. Values never enter templates or logs.
+The website entry comes from deployment configuration (`READER_PUBLIC_HOME_URL`; use `<PUBLIC_HOME_URL>` in examples). CloudFront adds `X-Reader-Origin-Key` from the `origin_key` field of the existing Secrets Manager object using a version-pinned dynamic reference. The Go service reads the matching 256-bit key from `/etc/nas-reader/origin-key` (root:nas-reader, 0640). A missing, incorrect or duplicate header returns 403 before application processing; a valid origin still requires user/API authentication. Values never enter templates or logs.
 
 NAS clients keep HTTPS, Basic authentication and the API write token; they do not receive or add the origin key and do not need AWS CLI SSO. Browser read, management upload, publishing PUT/POST and sync requests share the public HTTPS 443 entry. CloudFront forwards the method, path and body to the existing HTTP 80 IPv6 origin. Origin transport remains HTTP.
 

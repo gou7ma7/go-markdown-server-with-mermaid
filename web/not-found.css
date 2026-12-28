@@ -1,0 +1,8 @@
+html { color-scheme: light; background: #fff; color: #111; }
+body { margin: 0; font: 18px/1.65 system-ui, sans-serif; }
+main { max-width: 36rem; padding: 24px 16px; margin: 0 auto; }
+h1 { font-size: 1.5em; margin: 0 0 12px; }
+p { margin: 0 0 24px; }
+nav { display: flex; flex-wrap: wrap; gap: 12px; }
+a { color: inherit; border: 1px solid currentColor; padding: 10px 14px; border-radius: 4px; text-decoration: none; }
+a:focus { outline: 2px solid currentColor; outline-offset: 3px; }

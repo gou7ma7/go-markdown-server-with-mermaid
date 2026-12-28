@@ -171,6 +171,9 @@ go run .
 - `API_WRITE_TOKEN`: incoming machine token for publishing and sync endpoints.
 - `MANAGEMENT_ACCOUNTS_FILE`: JSON account map containing bcrypt hashes.
 - `READER_TIMEZONE` (default `Asia/Shanghai`): dates/display, independent of host.
+- `READER_PUBLIC_HOME_URL`, `READER_LAN_HOME_URL`: optional HTTP(S) home links on
+  the 404 page. Set deployment addresses in the private runtime file; source code
+  has no NAS IP or cloud hostname. The current site's `/` link always works.
 - `SYNC_ROLE` (`nas` / `aws`, default `nas`): same code, different replica role.
 - `SYNC_STORAGE_ID`: pinned volume identity after one-shot initialization.
 - `SYNC_AUTO_ON_WRITE=1`: asynchronously align NAS service changes, including
@@ -295,7 +298,9 @@ rejected; root filenames still work. PUT, append, revision conditions, operation
 receipts and the write token apply equally to root and nested documents.
 
 Unknown document routes return HTTP 404 after checking the corresponding `.md`
-filename. An empty content directory shows an empty file list; the server does
+filename. A small navigation page offers the current homepage and any configured
+public/LAN home links; it does not silently render another article or auto-redirect.
+API and raw-file errors retain their existing response formats. An empty content directory shows an empty file list; the server does
 not create a welcome article. An optional example lives in `examples/welcome.md`.
 
 ## Personal Via script library
