@@ -144,7 +144,7 @@ response caching. The current deployment adds a separate origin identity header
 automatically; it is not a credential that the NAS needs to obtain or send.
 
 Use an online synchronization time for a scheduled replica. The current service
-is available 08:00-22:00 in Asia/Shanghai; 21:30 is the recommended NAS schedule.
+is available 07:00-23:00 in Asia/Shanghai; 21:30 is the recommended NAS schedule.
 A scheduled-shutdown 503 is an unavailable peer, never an empty manifest or a
 delete instruction. The basic scheduler retries failures every five minutes;
 The NAS client defers a scheduled-shutdown retry until the next online window,

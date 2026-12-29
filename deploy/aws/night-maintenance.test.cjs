@@ -13,7 +13,7 @@ const code = template.Resources.SavedRequest.Properties.FunctionCode['Fn::Sub'].
 assert.ok(!code.includes('resolve:secretsmanager:'));
 // Preserve Unicode output while keeping the uploaded source ASCII for template round trips.
 assert.ok([...code].every(ch => ch.charCodeAt(0) < 128));
-let now = Date.parse('2026-12-02T14:00:00Z');
+let now = Date.parse('2026-12-29T15:00:00Z');
 class FixtureDate extends Date { static now(){return now;} }
 const logs=[];
 const context={Date:FixtureDate,require:name=>{assert.equal(name,'crypto');return crypto;},console:{log:x=>logs.push(x)}};
@@ -21,14 +21,17 @@ vm.runInNewContext(code,context);
 function event(headers={},uri='/',cookies={}) {
  return {viewer:{ip:'198.51.100.10'},request:{uri,method:'GET',querystring:{},headers:{host:{value:'fixture.example'},...headers},cookies}};
 }
-assert.equal(context.scheduledNightInfo(Date.parse('2026-12-02T13:59:59Z')).active,false);
-assert.equal(context.scheduledNightInfo(Date.parse('2026-12-02T14:00:00Z')).retryAfter,36000);
-assert.equal(context.scheduledNightInfo(Date.parse('2026-12-02T23:59:59Z')).retryAfter,1);
-assert.equal(context.scheduledNightInfo(Date.parse('2026-12-03T00:00:00Z')).active,false);
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T14:59:59Z')).active,false);
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T15:00:00Z')).retryAfter,28800);
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T22:59:59Z')).retryAfter,1);
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T23:00:00Z')).active,false);
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T14:00:00Z')).active,false); // 22:00 stays online
+assert.equal(context.scheduledNightInfo(Date.parse('2026-12-29T23:30:00Z')).active,false); // 07:30 stays online
 const anonymous=context.handler(event());
 assert.equal(anonymous.statusCode,503);
-assert.equal(anonymous.headers['retry-after'].value,'36000');
+assert.equal(anonymous.headers['retry-after'].value,'28800');
 assert.ok(anonymous.body.data.includes('网站休息中'));
+assert.ok(anonymous.body.data.includes('23:00') && anonymous.body.data.includes('07:00'));
 assert.equal(logs.length,0);
 assert.ok(!code.includes('NAS_AUTH_REJECT_V1'));
 const accepted=context.handler(event({authorization:{value:auth}}));
@@ -43,7 +46,7 @@ const signature=crypto.createHmac('sha256',fixtures.cookie_signing_key).update('
 const remembered=context.handler(event({},'/',{'__Host-nas-saved30':{value:expiry+'.'+signature}}));
 assert.equal(remembered.statusCode,503);
 assert.equal(logs.length,0);
-now=Date.parse('2026-12-03T00:00:00Z');
+now=Date.parse('2026-12-29T23:00:00Z');
 const daytime=context.handler(event({authorization:{value:auth}}));
 assert.equal(daytime.statusCode,undefined);
 assert.equal(daytime.headers.authorization.value,auth);

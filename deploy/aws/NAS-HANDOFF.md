@@ -55,13 +55,13 @@ NAS 使用主动客户端角色 `SYNC_ROLE=nas`，云端使用 `SYNC_ROLE=aws`�
 
 ### 4. 把晚间任务安排到 AWS 在线时段
 
-AWS 网站每日 **08:00–22:00，Asia/Shanghai（UTC+8）** 提供服务；08:00 开始开机，恢复可能需要几分钟。
+AWS 网站每日 **07:00–23:00，Asia/Shanghai（UTC+8）** 提供服务；07:00 开始开机，恢复可能需要几分钟。
 
 建议在 NAS 的同步设置里配置 **21:30 / Asia/Shanghai**。先完成手动验证，再启用定时。一次调度由原 Go 服务负责；手动与定时共用排队/互斥，不另开一个进程操作相同 JSON 状态。
 
 为什么：午夜时云端已关机。21:30 留出处理和重试时间，又能把当天两边的变更集中对齐。时间用于调度和显示；决定文件冲突时使用版本和共同基线，不用哪台机器的修改时间更晚来强行选赢家。
 
-NAS 客户端已补充持久化延期重试：配置 `SYNC_REMOTE_OPEN=08:00`、`SYNC_REMOTE_CLOSE=22:00`、`SYNC_REMOTE_TIMEZONE=Asia/Shanghai`、`SYNC_REMOTE_READY_DELAY=10m`。对于 `503 scheduled_shutdown` 或限流，保留原批次并遵守 `Retry-After`；未提供该头时自动任务按五分钟退避，在关闭时段延至下个在线窗口。普通无 Retry-After 的故障仍可手动重试。隔天 08:10 续跑前一晚失败批次，不会跳过当天 21:30 的对齐；预览失败不触发后台发布。用户已确认验证成功后启用 21:30。
+NAS 客户端已补充持久化延期重试：配置 `SYNC_REMOTE_OPEN=08:00`、`SYNC_REMOTE_CLOSE=22:00`、`SYNC_REMOTE_TIMEZONE=Asia/Shanghai`、`SYNC_REMOTE_READY_DELAY=10m`。对于 `503 scheduled_shutdown` 或限流，保留原批次并遵守 `Retry-After`；未提供该头时自动任务按五分钟退避，在关闭时段延至下个在线窗口。普通无 Retry-After 的故障仍可手动重试。隔天 07:10 续跑前一晚失败批次，不会跳过当天 21:30 的对齐；预览失败不触发后台发布。用户已确认验证成功后启用 21:30。
 
 401、403、429、503、超时、TLS 错误、登录重定向和解析失败都表示本次连接/操作失败。**不能把失败响应替换成“云端没有文章”，更不能因此删除 NAS 文件或清空回收站。**
 
@@ -139,6 +139,6 @@ flowchart LR
 
 入口始终使用私有运行配置中的公网地址。网页 GET、管理页面 POST、文章 API PUT/POST 和同步 API 都经过同一个 HTTPS 443 入口，由请求路径与方法分发。CloudFront 再以 HTTP 80 回源；NAS 不直接访问这个 80 端口，也不拿到回源秘密。浏览器会话和机器同步凭据是不同用途。
 
-AWS 副本位于账号 `547481975480`、Mumbai `ap-south-1`，现有 distribution 是 `E2FAG7B9XPSI6X`。云端使用一个 Go 进程与 `/srv/nas-content`，08:00–22:00 在线，22:00–08:00 由边缘返回夜间 HTML / API 503。源站安全组限制 CloudFront 回源地址，Go 另做独立来源校验；当前回源仍是 HTTP，没有源站 TLS。
+AWS 副本位于账号 `547481975480`、Mumbai `ap-south-1`，现有 distribution 是 `E2FAG7B9XPSI6X`。云端使用一个 Go 进程与 `/srv/nas-content`，07:00–23:00 在线，23:00–07:00 由边缘返回夜间 HTML / API 503。源站安全组限制 CloudFront 回源地址，Go 另做独立来源校验；当前回源仍是 HTTP，没有源站 TLS。
 
 旧 NAS 域名与 Cloudflare Tunnel 不参与这个 AWS 入口的源站路径。不要为了让同步成功而恢复旧源站、关闭认证、重新创建节点身份或修改 AWS 资源。

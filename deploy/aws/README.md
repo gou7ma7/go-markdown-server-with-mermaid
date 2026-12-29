@@ -8,7 +8,7 @@ The application stays in this repository. AWS templates, deployment scripts and 
 - `origin-guard.conf`: requires the restricted origin-key file in the AWS service.
 - `update-origin-guard.sh`: rolling binary/key configuration update without importing or replacing content. Deploy the CloudFront origin header first. A previous binary is kept only until end-to-end verification.
 - `install.sh` / `nas-reader.service`: initial installation using a separate private package and root-disk content. Never put runtime.env, management accounts or origin-key files in Git.
-- `operating-hours.json`: existing 08:00 start / 22:00 stop schedules in Asia/Shanghai.
+- `operating-hours.json`: existing 07:00 start / 23:00 stop schedules in Asia/Shanghai.
 - `NAS-HANDOFF.md`: NAS integration tasks, business synchronization rules and actual architecture.
 
 The website entry comes from deployment configuration (`READER_PUBLIC_HOME_URL`; use `<PUBLIC_HOME_URL>` in examples). CloudFront adds `X-Reader-Origin-Key` from the `origin_key` field of the existing Secrets Manager object using a version-pinned dynamic reference. The Go service reads the matching 256-bit key from `/etc/nas-reader/origin-key` (root:nas-reader, 0640). A missing, incorrect or duplicate header returns 403 before application processing; a valid origin still requires user/API authentication. Values never enter templates or logs.

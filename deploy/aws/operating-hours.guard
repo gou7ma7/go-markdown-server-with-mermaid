@@ -5,8 +5,8 @@ rule narrow_hours_role {
  Resources.FailedEvents.Properties.SqsManagedSseEnabled == true
 }
 rule exact_operating_hours {
- Resources.NightStop.Properties.ScheduleExpression == "cron(0 22 * * ? *)"
- Resources.MorningStart.Properties.ScheduleExpression == "cron(0 8 * * ? *)"
+ Resources.NightStop.Properties.ScheduleExpression == "cron(0 23 * * ? *)"
+ Resources.MorningStart.Properties.ScheduleExpression == "cron(0 7 * * ? *)"
  Resources.NightStop.Properties.ScheduleExpressionTimezone == "Asia/Shanghai"
  Resources.MorningStart.Properties.ScheduleExpressionTimezone == "Asia/Shanghai"
  Resources.NightStop.Properties.FlexibleTimeWindow.Mode == "OFF"
