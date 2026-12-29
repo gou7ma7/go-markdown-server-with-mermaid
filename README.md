@@ -386,6 +386,19 @@ SVG, Mermaid rendering, the production Mermaid fallback, and KaTeX inline and
 display formulas. Results are posted back to the server and kept in an
 in-memory queue of at most 50 reports; restarting the process clears it.
 
+The diagnostic first loads its rendering scripts and styles, with a separate
+five-minute preparation limit and a two-minute limit per asset. Only after
+preparation settles does the 120-second rendering deadline begin. The page
+shows a download-complete indicator; JSON reports expose
+`resources.downloadComplete`, `resources.settled`, per-resource status and
+separate download/render durations. Failed downloads are reported as resource
+failures. KaTeX tests run independently of Mermaid, and production initializers
+wait for the diagnostic to explicitly start them. Ordinary reader pages still
+initialize automatically.
+
+The diagnostic sequencing regression checks run with Node.js:
+`node web/diagnostic-bootstrap.test.cjs`.
+
 Use an explicit role in the URL when comparing devices:
 
 - `/__diag/?role=reader_builtin`

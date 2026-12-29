@@ -301,3 +301,27 @@ func TestDiagnosticReportCapacityAndOrder(t *testing.T) {
 		t.Fatalf("newest report was not returned first: %s", list.Body.String())
 	}
 }
+
+func TestDiagnosticResourceFlagsRoundTrip(t *testing.T) {
+	server := testServer(t, "# Home\n", true)
+	report := validDiagnosticReport("resource-run", "desktop", "resources_complete")
+	report.Resources = map[string]interface{}{
+		"downloadComplete": true,
+		"settled":          true,
+		"durationMs":       175000,
+		"items":            []map[string]interface{}{{"path": mermaidLibraryPath, "status": "loaded"}},
+	}
+	if response := postDiagnosticReport(t, server, report); response.Code != http.StatusAccepted {
+		t.Fatalf("resource report status = %d, body = %s", response.Code, response.Body.String())
+	}
+	response := get(t, server.Handler(), "/__diag/reports")
+	var decoded struct {
+		Reports []storedDiagnosticReport `json:"reports"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Reports) != 1 || decoded.Reports[0].Resources["downloadComplete"] != true {
+		t.Fatalf("resource completion flag was not retained: %s", response.Body.String())
+	}
+}

@@ -44,8 +44,8 @@ const (
 	katexStylePath               = katexAssetPrefix + "katex.min.css"
 	katexInitPath                = "/assets/katex-init-v1.js"
 	katexReaderStylePath         = "/assets/katex-reader-v1.css"
-	diagnosticVersion            = "3"
-	diagnosticBootstrapPath      = "/__diag/assets/bootstrap-v3.js"
+	diagnosticVersion            = "4"
+	diagnosticBootstrapPath      = "/__diag/assets/bootstrap-v4.js"
 	diagnosticMaxBody            = 64 << 10
 	diagnosticMaxItems           = 50
 	writeAPIMaxBody              = 2 << 20
@@ -125,6 +125,7 @@ type diagnosticReport struct {
 	Environment   map[string]interface{} `json:"environment,omitempty"`
 	Capabilities  map[string]interface{} `json:"capabilities,omitempty"`
 	Network       map[string]interface{} `json:"network,omitempty"`
+	Resources     map[string]interface{} `json:"resources,omitempty"`
 	SVG           map[string]interface{} `json:"svg,omitempty"`
 	Mermaid       map[string]interface{} `json:"mermaid,omitempty"`
 	Katex         map[string]interface{} `json:"katex,omitempty"`
@@ -463,7 +464,7 @@ func validateDiagnosticReport(report *diagnosticReport) error {
 	if len(report.UserAgent) > 2048 || len(report.Platform) > 256 || len(report.Vendor) > 256 || len(report.ClientTime) > 64 {
 		return fmt.Errorf("diagnostic string is too long")
 	}
-	for _, values := range []map[string]interface{}{report.Environment, report.Capabilities, report.Network, report.SVG, report.Mermaid, report.Katex} {
+	for _, values := range []map[string]interface{}{report.Environment, report.Capabilities, report.Network, report.SVG, report.Mermaid, report.Katex, report.Resources} {
 		if len(values) > 100 {
 			return fmt.Errorf("too many diagnostic fields")
 		}

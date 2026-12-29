@@ -78,6 +78,11 @@
     }
   }
 
+  if (window.__readerDiagnosticDeferRendering === true) {
+    window.__katexDiagnosticStart = renderMath;
+    return;
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", renderMath, { once: true });
   } else {

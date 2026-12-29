@@ -4,6 +4,12 @@
   var startedAt = new Date().getTime();
   var diagnosticFinished = false;
   var reportTimer = null;
+  var preparationTimer = null;
+  var renderingTimer = null;
+  var renderingStartedAt = 0;
+  var renderingRemaining = 2;
+  var manualMermaid = null;
+  var preparationFinished = false;
   var roleLabels = {
     unknown: "未指定设备",
     reader_builtin: "电子书自带浏览器",
@@ -24,6 +30,7 @@
     environment: {},
     capabilities: {},
     network: {},
+    resources: { status: "waiting", downloadComplete: false, settled: false, items: [] },
     svg: {},
     mermaid: {},
     katex: {},
@@ -31,6 +38,8 @@
   };
 
   window.__mermaidDiagnosticReport = report;
+  window.__readerDiagnosticDownloadsComplete = false;
+  window.__readerDiagnosticDeferRendering = true;
   window.__diagProbeES2015 = false;
   window.__diagProbeES2017 = false;
   window.__diagProbeES2018 = false;
@@ -69,18 +78,11 @@
     sendReport("bootstrap", function () {
       runSyntaxProbes(function () {
         runNetworkChecks(function () {
-          loadAndTestMermaid();
+          prepareResources();
         });
       });
     });
 
-    window.setTimeout(function () {
-      if (!diagnosticFinished) {
-        report.mermaid.globalTimeout = true;
-        addError("timeout", "Diagnostic did not finish within 120 seconds", "", 0, 0, "diagnostic");
-        finishDiagnostic("检测超时，但已上传当前进度");
-      }
-    }, 120000);
   }
 
   function collectEnvironment() {
@@ -249,78 +251,260 @@
     });
   }
 
-  function loadAndTestMermaid() {
-    var mermaidPath = report.network.mermaidPath || "/assets/mermaid-11.16.0.min.js";
-    var loadStart = new Date().getTime();
-    setStep("step-mermaid", "running", "正在加载约 3.5 MB 的 Mermaid 11");
+  function prepareResources() {
+    var started = new Date().getTime();
+    var remaining = 2;
+    report.resources.status = "loading";
+    setOverall("running", "正在下载渲染资源；渲染测试尚未开始");
+    setStep("step-download", "running", "正在下载脚本和样式，最多等待 5 分钟");
+    preparationTimer = window.setTimeout(function () {
+      addError("resource_timeout", "Resource preparation exceeded 300 seconds", "", 0, 0, "resources");
+      completePreparation();
+    }, 300000);
+    prepareMermaid(groupDone);
+    prepareKatex(groupDone);
 
-    loadScript(mermaidPath, "", "", 45000, function (loadResult) {
-      report.mermaid.bundleLoadStatus = loadResult.status;
-      report.mermaid.bundleLoadDurationMs = new Date().getTime() - loadStart;
-      report.mermaid.globalPresent = typeof window.mermaid !== "undefined";
+    function groupDone() {
+      if (preparationFinished) { return; }
+      remaining -= 1;
+      if (remaining === 0) { completePreparation(); }
+    }
 
-      if (!report.mermaid.globalPresent) {
-        setStep("step-mermaid", "fail", "脚本未建立 window.mermaid：" + loadResult.status);
-        addError("mermaid_bundle", "Mermaid global was not created", "", 0, 0, mermaidPath);
-        sendReport("bundle_failed", function () {
-          testProductionInitializer();
-        });
-        return;
+    function completePreparation() {
+      if (preparationFinished) { return; }
+      preparationFinished = true;
+      window.clearTimeout(preparationTimer);
+      var complete = true;
+      for (var i = 0; i < report.resources.items.length; i += 1) {
+        var item = report.resources.items[i];
+        if (item.status === "loading") { item.status = "timeout"; }
+        if (!resourceLoaded(item.status)) { complete = false; }
       }
+      report.resources.settled = true;
+      report.resources.downloadComplete = complete && remaining === 0;
+      report.resources.status = report.resources.downloadComplete ? "ready" : "partial";
+      report.resources.durationMs = new Date().getTime() - started;
+      window.__readerDiagnosticDownloadsComplete = report.resources.downloadComplete;
+      setStep("step-download", report.resources.downloadComplete ? "ok" : "fail",
+        (report.resources.downloadComplete ? "下载完成 ✓" : "资源准备结束，部分下载失败") +
+        "；耗时 " + report.resources.durationMs + "ms，接下来单独计时测试渲染");
+      sendReport("resources_complete", startRenderingTests);
+    }
+  }
 
-      report.mermaid.api = {
-        initialize: typeof window.mermaid.initialize === "function",
-        parse: typeof window.mermaid.parse === "function",
-        render: typeof window.mermaid.render === "function"
-      };
-      if (!report.mermaid.api.initialize || !report.mermaid.api.parse || !report.mermaid.api.render) {
-        setStep("step-mermaid", "fail", "Mermaid API 不完整");
-        addError("mermaid_api", "Mermaid initialize/parse/render API is incomplete", "", 0, 0, mermaidPath);
-        sendReport("bundle_api_failed", function () {
-          testProductionInitializer();
+  function resourceLoaded(status) {
+    return status === "loaded" || status === "ok" || status === "loaded_without_marker";
+  }
+
+  function prepareAsset(path, kind, marker, done) {
+    if (preparationFinished) { return; }
+    var item = { path: path || "", kind: kind, status: "loading" };
+    report.resources.items.push(item);
+    setStep("step-download", "running", "正在下载 " + (path || "缺失的资源地址"));
+    updateReportOutput();
+    if (!path) {
+      item.status = "missing";
+      addError("resource_metadata", "Resource path is missing", "", 0, 0, kind);
+      done(item);
+      return;
+    }
+    function finished(result) {
+      if (preparationFinished) { return; }
+      item.status = result.status;
+      item.durationMs = result.durationMs;
+      updateReportOutput();
+      done(result);
+    }
+    if (kind === "style") {
+      loadStyle(path, 120000, finished);
+    } else {
+      loadScript(path, marker || "", "", 120000, finished);
+    }
+  }
+
+  function prepareMermaid(done) {
+    var assets = report.mermaid.productionAssets = {
+      modernSyntaxProbePath: report.network.modernSyntaxProbePath || "",
+      loaderPath: report.network.loaderPath || "",
+      initPath: report.network.initPath || ""
+    };
+    prepareAsset(report.network.mermaidPath, "script", "", function (result) {
+      report.mermaid.bundleLoadStatus = result.status;
+      report.mermaid.bundleLoadDurationMs = result.durationMs || 0;
+      manualMermaid = resourceLoaded(result.status) ? window.mermaid : null;
+      report.mermaid.globalPresent = !!manualMermaid;
+      window.__readerDiagnosticPreloadedMermaid = { path: report.network.mermaidPath, library: manualMermaid };
+      prepareAsset(assets.modernSyntaxProbePath, "script", "__mermaidModernSyntax", function (probe) {
+        assets.modernSyntaxProbeStatus = probe.status;
+        prepareAsset(assets.loaderPath, "script", "", function (loader) {
+          assets.loaderStatus = loader.status;
+          if (!resourceLoaded(loader.status)) { done(); return; }
+          waitForProductionLibrary(function (ready) {
+            report.resources.mermaidLibraryReady = ready;
+            prepareAsset(assets.initPath, "script", "", function (init) {
+              assets.initStatus = init.status;
+              report.mermaid.productionInitLoadStatus = init.status;
+              report.resources.mermaidReady = ready && resourceLoaded(init.status) &&
+                typeof window.__mermaidDiagnosticStart === "function";
+              done();
+            });
+          });
         });
-        return;
-      }
-
-      runMermaidTest(
-        "default",
-        "flowchart TD\n  A[Start] --> B[Done]",
-        {
-          startOnLoad: false,
-          securityLevel: "strict",
-          suppressErrorRendering: true,
-          theme: "default"
-        },
-        "manual-default",
-        function () {
-          runMermaidTest(
-            "conservative",
-            "flowchart TD\n  A[开始] --> B[完成]",
-            {
-              startOnLoad: false,
-              securityLevel: "strict",
-              suppressErrorRendering: true,
-              theme: "default",
-              flowchart: { htmlLabels: false }
-            },
-            "manual-conservative",
-            function () {
-              var defaultOK = report.mermaid.default && report.mermaid.default.status === "ok";
-              var conservativeOK = report.mermaid.conservative && report.mermaid.conservative.status === "ok";
-              setStep(
-                "step-mermaid",
-                defaultOK || conservativeOK ? "ok" : "fail",
-                "默认配置=" + yesNo(defaultOK) + "，兼容配置=" + yesNo(conservativeOK)
-              );
-              sendReport("mermaid_complete", function () {
-                testProductionInitializer();
-              });
-            }
-          );
-        }
-      );
+      });
     });
   }
+
+  function waitForProductionLibrary(done) {
+    var started = new Date().getTime();
+    var item = { kind: "production-library", path: "", status: "loading" };
+    report.resources.items.push(item);
+    function inspect() {
+      if (preparationFinished) { return; }
+      var state = window.__mermaidLibraryState;
+      var runtime = window.__mermaidRuntime || {};
+      item.path = runtime.compatibilityMode ? report.network.legacyMermaidPath : report.network.mermaidPath;
+      if (state === "ready" || state === "failed" || new Date().getTime() - started >= 120000) {
+        item.status = state === "ready" ? "loaded" : state === "failed" ? "error" : "timeout";
+        item.durationMs = new Date().getTime() - started;
+        if (item.status !== "loaded") {
+          addError("production_library", "Production Mermaid library did not become ready", "", 0, 0, item.path);
+        }
+        done(state === "ready" && !!window.mermaid);
+        return;
+      }
+      window.setTimeout(inspect, 250);
+    }
+    inspect();
+  }
+
+  function prepareKatex(done) {
+    var assets = report.katex.assets = {
+      katexPath: report.network.katexPath || "",
+      autoRenderPath: report.network.katexAutoRenderPath || "",
+      stylePath: report.network.katexStylePath || "",
+      readerStylePath: report.network.katexReaderStylePath || "",
+      initPath: report.network.katexInitPath || ""
+    };
+    var queue = [
+      [assets.stylePath, "style", "styleStatus"],
+      [assets.readerStylePath, "style", "readerStyleStatus"],
+      [assets.katexPath, "script", "libraryStatus"],
+      [assets.autoRenderPath, "script", "autoRenderStatus"],
+      [assets.initPath, "script", "initStatus"]
+    ];
+    function next(index) {
+      if (preparationFinished) { return; }
+      if (index === queue.length) {
+        report.resources.katexReady = !!window.katex &&
+          typeof window.renderMathInElement === "function" &&
+          typeof window.__katexDiagnosticStart === "function";
+        done();
+        return;
+      }
+      prepareAsset(queue[index][0], queue[index][1], "", function (result) {
+        assets[queue[index][2]] = result.status;
+        if (!resourceLoaded(result.status)) { done(); return; }
+        next(index + 1);
+      });
+    }
+    next(0);
+  }
+
+  function startRenderingTests() {
+    if (diagnosticFinished) { return; }
+    renderingStartedAt = new Date().getTime();
+    report.resources.renderingStarted = true;
+    setOverall("running", "资源准备结束；正在测试渲染，下载时间不计入测试期限");
+    renderingTimer = window.setTimeout(function () {
+      report.mermaid.globalTimeout = true;
+      addError("render_timeout", "Rendering tests exceeded 120 seconds after resource preparation", "", 0, 0, "diagnostic");
+      var ids = ["step-mermaid", "step-production", "step-katex"];
+      for (var i = 0; i < ids.length; i += 1) {
+        var step = document.getElementById(ids[i]);
+        if (step && /(?:running|pending)/.test(step.className)) {
+          setStep(ids[i], "fail", "渲染测试期限已到，此项尚未完成");
+        }
+      }
+      finishDiagnostic("渲染测试超时，已保存当前结果");
+    }, 120000);
+    testKatex();
+    loadAndTestMermaid();
+  }
+
+  function renderingDone() {
+    if (diagnosticFinished) { return; }
+    renderingRemaining -= 1;
+    if (renderingRemaining === 0) { finishDiagnostic("检测完成"); }
+  }
+
+  function loadAndTestMermaid() {
+    if (diagnosticFinished) { return; }
+    var mermaidPath = report.network.mermaidPath;
+    setStep("step-mermaid", "running", "资源准备结束，开始测试 Mermaid 11");
+    if (!report.mermaid.globalPresent) {
+      setStep("step-mermaid", "fail", "Mermaid 11 未加载成功：" + report.mermaid.bundleLoadStatus);
+      addError("mermaid_bundle", "Mermaid global was not created", "", 0, 0, mermaidPath);
+      setContainerText(document.getElementById("manual-default"), "未执行：Mermaid 11 未加载成功");
+      setContainerText(document.getElementById("manual-conservative"), "未执行：Mermaid 11 未加载成功");
+      sendReport("bundle_failed", function () {
+        testProductionInitializer();
+      });
+      return;
+    }
+
+    report.mermaid.api = {
+      initialize: typeof manualMermaid.initialize === "function",
+      parse: typeof manualMermaid.parse === "function",
+      render: typeof manualMermaid.render === "function"
+    };
+    if (!report.mermaid.api.initialize || !report.mermaid.api.parse || !report.mermaid.api.render) {
+      setStep("step-mermaid", "fail", "Mermaid API 不完整");
+      addError("mermaid_api", "Mermaid initialize/parse/render API is incomplete", "", 0, 0, mermaidPath);
+      sendReport("bundle_api_failed", function () {
+        testProductionInitializer();
+      });
+      return;
+    }
+
+    runMermaidTest(
+      "default",
+      "flowchart TD\n  A[Start] --> B[Done]",
+      {
+        startOnLoad: false,
+        securityLevel: "strict",
+        suppressErrorRendering: true,
+        theme: "default"
+      },
+      "manual-default",
+      function () {
+        runMermaidTest(
+          "conservative",
+          "flowchart TD\n  A[开始] --> B[完成]",
+          {
+            startOnLoad: false,
+            securityLevel: "strict",
+            suppressErrorRendering: true,
+            theme: "default",
+            flowchart: { htmlLabels: false }
+          },
+          "manual-conservative",
+          function () {
+            var defaultOK = report.mermaid.default && report.mermaid.default.status === "ok";
+            var conservativeOK = report.mermaid.conservative && report.mermaid.conservative.status === "ok";
+            setStep(
+              "step-mermaid",
+              defaultOK || conservativeOK ? "ok" : "fail",
+              "默认配置=" + yesNo(defaultOK) + "，兼容配置=" + yesNo(conservativeOK)
+            );
+            sendReport("mermaid_complete", function () {
+              testProductionInitializer();
+            });
+          }
+        );
+      }
+    );
+  }
+
 
   function runMermaidTest(name, source, config, containerID, done) {
     var resultRecord = {
@@ -334,7 +518,7 @@
     report.mermaid[name] = resultRecord;
 
     try {
-      window.mermaid.initialize(config);
+      manualMermaid.initialize(config);
       resultRecord.initialize = "ok";
     } catch (error) {
       resultRecord.status = "initialize_failed";
@@ -348,7 +532,7 @@
 
     var parseValue;
     try {
-      parseValue = window.mermaid.parse(source, { suppressErrors: true });
+      parseValue = manualMermaid.parse(source, { suppressErrors: true });
     } catch (parseCallError) {
       failTest("parse_failed", "mermaid_parse", parseCallError);
       return;
@@ -365,7 +549,7 @@
         resultRecord.parse = "ok";
         var renderValue;
         try {
-          renderValue = window.mermaid.render(
+          renderValue = manualMermaid.render(
             "diag-" + name + "-" + report.runId,
             source
           );
@@ -430,50 +614,28 @@
   }
 
   function testProductionInitializer() {
-    var probePath = report.network.modernSyntaxProbePath;
+    if (diagnosticFinished) { return; }
     var loaderPath = report.network.loaderPath;
-    var initPath = report.network.initPath;
     var expectedCount = 2;
     var started = new Date().getTime();
-
-    setStep("step-production", "running", "正在加载与正式页面相同的初始化脚本");
-    report.mermaid.productionAssets = {
-      modernSyntaxProbePath: probePath || "",
-      loaderPath: loaderPath || "",
-      initPath: initPath || ""
-    };
-
-    if (!probePath || !loaderPath || !initPath) {
-      addError("production_metadata", "Production Mermaid asset paths are missing", "", 0, 0, "/__diag/meta.json");
-      finishProductionProbe("metadata_missing");
+    setStep("step-production", "running", "资源准备结束，开始生产渲染测试");
+    if (!report.resources.mermaidReady || typeof window.__mermaidDiagnosticStart !== "function") {
+      finishProductionProbe("resources_unavailable");
       return;
     }
-
-    loadScript(probePath, "__mermaidModernSyntax", "", 15000, function (probeResult) {
-      report.mermaid.productionAssets.modernSyntaxProbeStatus = probeResult.status;
-      loadScript(loaderPath, "", "", 45000, function (loaderResult) {
-        report.mermaid.productionAssets.loaderStatus = loaderResult.status;
-        if (loaderResult.status === "error" || loaderResult.status === "timeout") {
-          finishProductionProbe("loader_failed");
-          return;
-        }
-
-        loadScript(initPath, "", "", 15000, function (initResult) {
-          report.mermaid.productionAssets.initStatus = initResult.status;
-          report.mermaid.productionInitLoadStatus = initResult.status;
-          if (initResult.status === "error" || initResult.status === "timeout") {
-            finishProductionProbe("init_failed");
-            return;
-          }
-          waitForProductionResult();
-        });
-      });
-    });
+    try {
+      window.__mermaidDiagnosticStart();
+      waitForProductionResult();
+    } catch (error) {
+      addError("production_initialize", errorMessage(error), "", 0, 0, loaderPath);
+      finishProductionProbe("init_failed");
+    }
 
     function waitForProductionResult() {
       var deadline = new Date().getTime() + 45000;
 
       function inspect() {
+        if (diagnosticFinished) { return; }
         var summary = productionProbeSummary();
         var state = window.__mermaidLibraryState || "unknown";
         var terminalCount = summary.svgCount + summary.errorPreCount;
@@ -519,7 +681,7 @@
           "，流程图=" + summary.flowchart.status +
           "，时序图=" + summary.sequence.status
       );
-      testKatex();
+      renderingDone();
     }
   }
 
@@ -573,70 +735,28 @@
   }
 
   function testKatex() {
+    if (diagnosticFinished) { return; }
     var katexPath = report.network.katexPath;
-    var autoRenderPath = report.network.katexAutoRenderPath;
-    var stylePath = report.network.katexStylePath;
-    var readerStylePath = report.network.katexReaderStylePath;
-    var initPath = report.network.katexInitPath;
     var started = new Date().getTime();
     var finished = false;
-
-    setStep("step-katex", "running", "正在加载与正式页面相同的 KaTeX 资源");
-    report.katex.assets = {
-      katexPath: katexPath || "",
-      autoRenderPath: autoRenderPath || "",
-      stylePath: stylePath || "",
-      readerStylePath: readerStylePath || "",
-      initPath: initPath || ""
-    };
-
-    if (!katexPath || !autoRenderPath || !stylePath || !readerStylePath || !initPath) {
-      addError("katex_metadata", "Production KaTeX asset paths are missing", "", 0, 0, "/__diag/meta.json");
-      finishKatex("metadata_missing");
+    setStep("step-katex", "running", "资源准备结束，开始公式渲染测试");
+    if (!report.resources.katexReady || typeof window.__katexDiagnosticStart !== "function") {
+      finishKatex("resources_unavailable");
       return;
     }
-
-    loadStyle(stylePath, 15000, function (styleResult) {
-      report.katex.assets.styleStatus = styleResult.status;
-      if (styleResult.status !== "loaded") {
-        finishKatex("style_failed");
-        return;
-      }
-      loadStyle(readerStylePath, 15000, function (readerStyleResult) {
-        report.katex.assets.readerStyleStatus = readerStyleResult.status;
-        if (readerStyleResult.status !== "loaded") {
-          finishKatex("reader_style_failed");
-          return;
-        }
-        loadScript(katexPath, "", "", 30000, function (libraryResult) {
-          report.katex.assets.libraryStatus = libraryResult.status;
-          if (libraryResult.status !== "loaded") {
-            finishKatex("library_failed");
-            return;
-          }
-          loadScript(autoRenderPath, "", "", 15000, function (autoRenderResult) {
-            report.katex.assets.autoRenderStatus = autoRenderResult.status;
-            if (autoRenderResult.status !== "loaded") {
-              finishKatex("auto_render_failed");
-              return;
-            }
-            loadScript(initPath, "", "", 15000, function (initResult) {
-              report.katex.assets.initStatus = initResult.status;
-              if (initResult.status !== "loaded") {
-                finishKatex("init_failed");
-                return;
-              }
-              waitForKatexResult();
-            });
-          });
-        });
-      });
-    });
+    try {
+      window.__katexDiagnosticStart();
+      waitForKatexResult();
+    } catch (error) {
+      addError("katex_initialize", errorMessage(error), "", 0, 0, katexPath);
+      finishKatex("init_failed");
+    }
 
     function waitForKatexResult() {
       var deadline = new Date().getTime() + 20000;
 
       function inspect() {
+        if (diagnosticFinished) { return; }
         var inlineResult = katexProbeStatus("katex-inline-probe");
         var displayResult = katexProbeStatus("katex-display-probe");
         var runtime = window.__katexRuntime || {};
@@ -695,7 +815,7 @@
           "，独立=" + yesNo(displayResult.rendered) +
           "，耗时=" + report.katex.totalDurationMs + "ms"
       );
-      finishDiagnostic("检测完成");
+      renderingDone();
     }
   }
 
@@ -718,6 +838,9 @@
       return;
     }
     diagnosticFinished = true;
+    window.clearTimeout(preparationTimer);
+    window.clearTimeout(renderingTimer);
+    report.environment.renderDurationMs = renderingStartedAt ? new Date().getTime() - renderingStartedAt : 0;
     report.environment.totalDurationMs = new Date().getTime() - startedAt;
     sendReport("final", function (uploaded) {
       if (uploaded) {
@@ -734,14 +857,14 @@
   function settleValue(value, timeoutMs, success, failure) {
     var finished = false;
     var timer = window.setTimeout(function () {
-      if (!finished) {
+      if (!finished && !diagnosticFinished) {
         finished = true;
         failure(new Error("Operation timed out"));
       }
     }, timeoutMs);
 
     function succeed(result) {
-      if (!finished) {
+      if (!finished && !diagnosticFinished) {
         finished = true;
         window.clearTimeout(timer);
         success(result);
@@ -749,7 +872,7 @@
     }
 
     function fail(error) {
-      if (!finished) {
+      if (!finished && !diagnosticFinished) {
         finished = true;
         window.clearTimeout(timer);
         failure(error || new Error("Operation failed"));
@@ -912,6 +1035,10 @@
   }
 
   function sendReport(phase, callback) {
+    if (diagnosticFinished && phase !== "final") {
+      if (callback) { callback(false); }
+      return;
+    }
     var xhr;
     var payload;
     var finished = false;
@@ -983,6 +1110,7 @@
   }
 
   function addError(kind, message, file, line, column, resource) {
+    if (diagnosticFinished) { return; }
     if (report.errors.length >= 20) {
       return;
     }

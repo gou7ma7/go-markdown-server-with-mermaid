@@ -134,6 +134,11 @@
     );
   }
 
+  if (window.__readerDiagnosticDeferRendering === true) {
+    window.__mermaidDiagnosticStart = startWhenLibraryIsReady;
+    return;
+  }
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", startWhenLibraryIsReady, {
       once: true

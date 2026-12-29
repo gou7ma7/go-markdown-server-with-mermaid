@@ -26,6 +26,7 @@
         <li id="step-bootstrap" class="step pending"><strong>基础脚本</strong><span>等待</span></li>
         <li id="step-syntax" class="step pending"><strong>JavaScript 内核</strong><span>等待</span></li>
         <li id="step-network" class="step pending"><strong>NAS 资源访问</strong><span>等待</span></li>
+        <li id="step-download" class="step pending"><strong>渲染资源下载</strong><span>等待下载；下载完成后开始测试</span></li>
         <li id="step-mermaid" class="step pending"><strong>Mermaid 11 手动渲染</strong><span>等待</span></li>
         <li id="step-production" class="step pending"><strong>生产初始化脚本</strong><span>等待</span></li>
         <li id="step-katex" class="step pending"><strong>KaTeX 公式渲染</strong><span>等待</span></li>
@@ -85,7 +86,7 @@
       <textarea id="report-output" readonly>基础脚本尚未运行。</textarea>
     </section>
 
-    <p class="footer">请保持页面打开，直到顶部显示“检测完成，报告已上传”。通常需要几秒，较慢的电子书可能需要约一分钟。</p>
+    <p class="footer">请保持页面打开，直到顶部显示“检测完成，报告已上传”。资源下载单独计时，最多等待 5 分钟；资源准备结束后，渲染测试最多等待 120 秒。</p>
   </main>
 </body>
 </html>

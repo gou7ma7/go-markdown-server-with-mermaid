@@ -69,6 +69,12 @@
   }
 
   function loadScript(path, version, compatibilityMode, allowLegacyRetry) {
+    var preloaded = window.__readerDiagnosticPreloadedMermaid;
+    if (preloaded && preloaded.path === path && preloaded.library === window.mermaid &&
+        preloaded.library && typeof preloaded.library.render === "function") {
+      setState("ready", version, compatibilityMode);
+      return;
+    }
     var script = document.createElement("script");
     script.src = path;
 
