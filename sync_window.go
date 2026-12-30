@@ -105,6 +105,25 @@ func syncScheduleDue(state *syncLedger, now time.Time) (bool, string) {
 	return false, ""
 }
 
+func syncMorningDue(state *syncLedger, now time.Time) (bool, string) {
+	if state == nil || state.Role != "nas" || state.MorningSchedule == "" {
+		return false, ""
+	}
+	loc, err := time.LoadLocation(state.Timezone)
+	if err != nil {
+		return false, ""
+	}
+	if _, err := time.Parse("15:04", state.MorningSchedule); err != nil {
+		return false, ""
+	}
+	local := now.In(loc)
+	day := local.Format("2006-01-02")
+	if local.Format("15:04") >= state.MorningSchedule && state.LastMorning != day {
+		return true, day
+	}
+	return false, ""
+}
+
 func (s *Server) recordSyncFailure(err error, batch *syncBatch) {
 	now := time.Now()
 	retry := now.Add(5 * time.Minute)

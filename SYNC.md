@@ -41,6 +41,16 @@ next attempt, and waits for the configured remote online window. Manual and nigh
 mutex. One server process must own each content volume; do not run replicas on
 the same JSON state file.
 
+For two fixed alignments, set opening time 07:10, closing time 22:45, timezone
+Asia/Shanghai, and periodic interval 0 in the GUI. With the 07:00–23:00 cloud
+window and ten-minute startup delay, these run after startup and before shutdown.
+Opening and closing have separate persisted day/attempt receipts. A newly enabled
+opening time already passed today starts tomorrow; failures retry within the online
+window, and unfinished work survives restart. Opening jobs retain trash; closing
+jobs perform the existing confirmed cleanup. API/UI write events remain enabled
+independently of those clocks. No file watcher or idle filesystem scan is added;
+direct fnOS changes may be discovered by a later explicit or scheduled alignment.
+
 ## Persistent files, without a database
 
 The content volume contains hidden metadata which is not exposed by reading or

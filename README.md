@@ -16,7 +16,7 @@ It keeps the original `gomarkdown` parser and adds self-hosted Mermaid rendering
 - Plain-text previews for `.txt`, `.csv`, `.log`, `.json`, `.yaml` and `.yml`
 - Management login with server-side bcrypt hashes, HttpOnly sessions and CSRF checks
 - Markdown replacement/append APIs accept relative paths in existing directories, with revision tracking and optional idempotency keys
-- Refresh beside upload, queued local writes, periodic alignment and optional nightly NAS/AWS sync
+- Refresh beside upload, queued API/UI writes, opening/closing alignment and optional periodic NAS/AWS sync
 - Hidden JSON state with atomic updates, conflict preservation and exact-batch trash cleanup; no database or file watcher
 - Markdown-to-HTML conversion with `github.com/gomarkdown/markdown`
 - Mermaid flowcharts and other Mermaid diagram types
@@ -181,6 +181,13 @@ go run .
 - `SYNC_INTERVAL=2h`: initial periodic alignment during the remote online window,
   independent of nightly time. The GUI can override it without a restart; the
   override is persisted in `.sync-state.json`. Zero disables only periodic runs.
+- The sync GUI also accepts an opening time and an optional closing time, for
+  example 07:10 and 22:45 in Asia/Shanghai. Each has a persisted daily receipt;
+  a restart does not repeat a completed job. Opening/event jobs retain trash;
+  closing/manual full alignment clears only jointly acknowledged entries.
+- Idle worker checks use metadata, not repeated filesystem scans. API/UI writes
+  queue events immediately; direct filesystem changes do not trigger an event.
+  Writes and actual synchronization still read files for revisions/checksums.
 - For outgoing machine authentication and GUI nightly configuration, see
   [SYNC.md](SYNC.md). Private runtime files and state are excluded from Git/builds.
 

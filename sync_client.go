@@ -690,6 +690,18 @@ func (s *Server) saveSyncSettingsLocked(r *http.Request) error {
 	if enabled && (clock == "" || syncRole() != "nas") {
 		return errors.New("NAS 夜间对齐需要指定时间")
 	}
+	morning := s.fileSync.MorningSchedule
+	if r.PostForm.Has("morningTime") {
+		morning = r.PostForm.Get("morningTime")
+		if morning != "" {
+			if _, err := time.Parse("15:04", morning); err != nil {
+				return errors.New("请输入 HH:MM 开机后对齐时间")
+			}
+			if syncRole() != "nas" {
+				return errors.New("开机后对齐仅在 NAS 节点运行")
+			}
+		}
+	}
 	var interval *int
 	if value := r.PostForm.Get("intervalMinutes"); value != "" {
 		minutes, err := strconv.Atoi(value)
@@ -714,6 +726,17 @@ func (s *Server) saveSyncSettingsLocked(r *http.Request) error {
 	s.fileSync.Timezone = zone
 	s.fileSync.Schedule = clock
 	s.fileSync.Enabled = enabled
+	if morning != s.fileSync.MorningSchedule {
+		s.fileSync.MorningSchedule = morning
+		s.fileSync.MorningAttemptDay = ""
+		s.fileSync.LastMorning = ""
+		// Newly enabling a time already passed today starts with tomorrow's job.
+		loc, _ := time.LoadLocation(zone)
+		now := time.Now().In(loc)
+		if morning != "" && now.Format("15:04") >= morning {
+			s.fileSync.LastMorning = now.Format("2006-01-02")
+		}
+	}
 	return s.saveSyncLocked()
 }
 func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
@@ -725,6 +748,7 @@ func (s *Server) renderSyncSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	state := s.fileSync
 	view := syncPageView{Role: state.Role, Status: state.LastJob.Status, Message: state.LastJob.Message, NextRetry: state.LastJob.NextRetry, LastSuccess: state.LastSuccess, Schedule: state.Schedule, Timezone: state.Timezone, Enabled: state.Enabled, Queued: state.LocalSyncRequested > state.LocalSyncCompleted, ConflictCount: len(state.LastJob.Conflicts), ConflictPaths: append([]string(nil), state.LastJob.ConflictPaths...)}
+	view.MorningSchedule = state.MorningSchedule
 	view.Status = syncStatusLabel(state.LastJob.Status)
 	if state.Role == "nas" {
 		view.Role = "NAS"

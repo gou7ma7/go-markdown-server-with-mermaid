@@ -99,13 +99,14 @@ func syncJobDue(state *syncLedger, now time.Time) (bool, string) {
 		return false, ""
 	}
 	night, day := syncScheduleDue(state, now)
+	morning, _ := syncMorningDue(state, now)
 	queued := os.Getenv("SYNC_AUTO_ON_WRITE") == "1" && state.LocalSyncRequested > state.LocalSyncCompleted
 	interval, err := effectiveSyncInterval(state)
 	last, lastErr := time.Parse(time.RFC3339Nano, state.LastPeriodic)
 	periodic := err == nil && interval > 0 && lastErr == nil && !now.Before(last.Add(interval))
-	retryEnabled := state.Enabled || os.Getenv("SYNC_AUTO_ON_WRITE") == "1" || interval > 0
+	retryEnabled := state.Enabled || state.MorningSchedule != "" || os.Getenv("SYNC_AUTO_ON_WRITE") == "1" || interval > 0
 	retryDue := state.RetrySync && state.RetryNotBefore != "" && retryEnabled
-	return night || queued || periodic || retryDue, day
+	return night || morning || queued || periodic || retryDue, day
 }
 
 func (s *Server) runSyncSchedule() {
@@ -123,12 +124,17 @@ func (s *Server) runSyncWorker(ctx context.Context, getPeer func() (*syncPeer, e
 		case <-s.syncWake:
 		}
 		s.apiWriteMu.Lock()
-		run, day := syncJobDue(s.fileSync, time.Now())
+		now := time.Now()
+		run, day := syncJobDue(s.fileSync, now)
 		if !run {
 			s.apiWriteMu.Unlock()
 			continue
 		}
 		state := s.fileSync
+		morning, morningDay := syncMorningDue(state, now)
+		if morning && state.MorningAttemptDay == "" && state.Pending == nil {
+			state.MorningAttemptDay = morningDay
+		}
 		if state.NightAttemptDay == "" && state.Pending == nil && day != "" {
 			state.NightAttemptDay = day
 		}
@@ -149,6 +155,10 @@ func (s *Server) runSyncWorker(ctx context.Context, getPeer func() (*syncPeer, e
 			continue
 		}
 		s.apiWriteMu.Lock()
+		if s.fileSync.MorningAttemptDay != "" {
+			s.fileSync.LastMorning = s.fileSync.MorningAttemptDay
+			s.fileSync.MorningAttemptDay = ""
+		}
 		if s.fileSync.NightAttemptDay != "" {
 			s.fileSync.LastNight = s.fileSync.NightAttemptDay
 			s.fileSync.NightAttemptDay = ""

@@ -57,6 +57,9 @@ type syncLedger struct {
 	Acks               map[string]syncAck             `json:"acknowledgedBatches"`
 	Peers              map[string]map[string]syncItem `json:"peers"`
 	Schedule           string                         `json:"nightTime,omitempty"`
+	MorningSchedule    string                         `json:"morningTime,omitempty"`
+	LastMorning        string                         `json:"lastMorning,omitempty"`
+	MorningAttemptDay  string                         `json:"morningAttemptDay,omitempty"`
 	Timezone           string                         `json:"timezone"`
 	Enabled            bool                           `json:"nightEnabled"`
 	LastNight          string                         `json:"lastNight,omitempty"`
@@ -211,6 +214,11 @@ func (s *Server) loadSyncLocked() error {
 	}
 	if _, err := effectiveSyncInterval(&state); err != nil {
 		return err
+	}
+	if state.MorningSchedule != "" {
+		if _, err := time.Parse("15:04", state.MorningSchedule); err != nil {
+			return errors.New("morning sync time is invalid")
+		}
 	}
 	if state.Items == nil {
 		state.Items = map[string]syncItem{}
